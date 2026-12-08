@@ -1,0 +1,33 @@
+# Environment secrets (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Leftover local IDE binaries
+Arduino IDE/
+
+# Local SQLite databases & runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Node / Vite build outputs
+node_modules/
+dist/
+.tmp_npm/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+*.tsbuildinfo

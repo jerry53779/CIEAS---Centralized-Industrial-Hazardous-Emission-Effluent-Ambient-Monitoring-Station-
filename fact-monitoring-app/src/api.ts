@@ -1,0 +1,61 @@
+import type {
+  AlarmRecord,
+  DashboardPayload,
+  HistorianRow,
+  SystemConfig,
+  TagRecord,
+  TagTrendResponse,
+  UserProfile,
+} from "@/types";
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getDashboard: () => request<DashboardPayload>("/api/dashboard"),
+  getTrends: (tag: string, range: string) =>
+    request<TagTrendResponse>(`/api/trends/${encodeURIComponent(tag)}?range=${encodeURIComponent(range)}`),
+  getHistorian: (limit = 50, offset = 0, hours?: number) => {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (hours) qs.set("hours", String(hours));
+    return request<{ source: string; total: number; limit: number; offset: number; rows: HistorianRow[] }>(
+      `/api/historian?${qs.toString()}`
+    );
+  },
+  getAlarms: (hours: number, severity: string) =>
+    request<{
+      alarms: AlarmRecord[];
+      totalRetained: number;
+      counts: { critical: number; high: number; advisory: number; cleared: number };
+    }>(`/api/alarms?hours=${hours}&severity=${encodeURIComponent(severity)}`),
+  acknowledgeAlarm: (id: number) =>
+    request<{ ok: boolean }>(`/api/alarms/${id}/acknowledge`, { method: "POST" }),
+  acknowledgeAllAlarms: () =>
+    request<{ ok: boolean; acknowledged: number }>("/api/alarms/acknowledge-all", { method: "POST" }),
+  getTags: () => request<{ tags: TagRecord[] }>("/api/tags"),
+  createTag: (payload: {
+    tag: string;
+    param: string;
+    plant: string;
+    area: string;
+    unit: string;
+    limit_high: number;
+    limit_high_high?: number;
+    baseline_value?: number;
+  }) => request<{ tag: TagRecord }>("/api/tags", { method: "POST", body: JSON.stringify(payload) }),
+  getConfig: () => request<SystemConfig>("/api/config"),
+  saveConfig: (payload: SystemConfig) =>
+    request<SystemConfig>("/api/config", { method: "PUT", body: JSON.stringify(payload) }),
+  getProfile: () => request<UserProfile>("/api/profile"),
+  saveProfile: (payload: UserProfile) =>
+    request<UserProfile>("/api/profile", { method: "PUT", body: JSON.stringify(payload) }),
+};
