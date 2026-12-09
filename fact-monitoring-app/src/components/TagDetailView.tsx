@@ -6,9 +6,11 @@ import type { TagRecord, TagTrendResponse } from "@/types";
 export function TagDetailView({
   item,
   onBack,
+  onEdit,
 }: {
   item: TagRecord;
   onBack: () => void;
+  onEdit?: (tag: TagRecord) => void;
 }) {
   const [trend, setTrend] = useState<TagTrendResponse | null>(null);
 
@@ -78,6 +80,16 @@ export function TagDetailView({
             <small>LAST DATA RECEIVED</small>
             <strong className={!item.online ? "stale" : ""}>{item.lastSeen}</strong>
           </div>
+          {onEdit && (
+            <button
+              type="button"
+              className="row-ack"
+              style={{ width: "auto", padding: "0 10px", height: "29px" }}
+              onClick={() => onEdit(item)}
+            >
+              Edit limits
+            </button>
+          )}
           <button aria-label="Options">
             <Icon name="more" />
           </button>

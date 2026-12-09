@@ -43,7 +43,7 @@ A full-stack industrial SCADA & environmental telemetry platform (**FACT–UC Ce
   - **Alarm Center**: Severity & time-window filtering, persistent alarm acknowledgements, and CSV log export.
   - **Historian**: Paginated archive of multi-channel `raw`, `ma`, and engineering `value` snapshots with CSV export.
   - **Tag Register & Instrument Detail**: Searchable 66-tag Modbus register index (`UNO R4` live tags highlighted), custom tag creation, and register CSV export.
-  - **Configuration & Operator Profile**: Persistent station, MQTT/Modbus, historian, notification, and operator profile settings.
+  - **Configuration & Operator Profile**: Persistent **Sensors & Limits** editor (edit tag code, parameter, plant/area, unit, High/High-High limits, Modbus register, calibration, and live MQTT channel mapping, or add/delete sensors), plus station, MQTT topic, historian, escalation recipients, and operator profile settings.
 
 ---
 
@@ -216,6 +216,7 @@ Open **`http://localhost:5173`**.
 | `POST` | `/api/alarms/acknowledge-all` | Acknowledge all active alarms |
 | `GET` | `/api/alarms/export` | Download alarms as CSV |
 | `GET` / `POST` | `/api/tags` | List all tags or register a new instrument tag |
+| `PUT` / `DELETE` | `/api/tags/{id}` | Edit sensor limits/metadata/MQTT mapping or delete a sensor |
 | `GET` | `/api/tags/export` | Download tag register as CSV |
 | `GET` / `PUT` | `/api/config` | Read or save system configuration |
 | `GET` / `PUT` | `/api/profile` | Read or save operator profile |

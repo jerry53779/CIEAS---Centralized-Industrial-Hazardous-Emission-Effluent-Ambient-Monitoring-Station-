@@ -18,6 +18,7 @@ export interface TagRecord {
   quality: string;
   calibration: string;
   isHardwareLive: boolean;
+  channelKey?: string;
 }
 
 export interface AlarmRecord {
@@ -105,6 +106,13 @@ export interface HistorianRow {
   >;
 }
 
+export interface NotificationRecipient {
+  initials: string;
+  name: string;
+  detail: string;
+  tier: string;
+}
+
 export interface SystemConfig {
   stationName: string;
   siteCode: string;
@@ -114,6 +122,7 @@ export interface SystemConfig {
   staleTimeout: number;
   brokerAddress: string;
   brokerPort: number;
+  mqttTopic?: string;
   clientId: string;
   keepalive: number;
   storageFile: string;
@@ -128,6 +137,7 @@ export interface SystemConfig {
     tls: boolean;
     stale: boolean;
   };
+  recipients?: NotificationRecipient[];
   lastSaved: string;
 }
 

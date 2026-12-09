@@ -49,6 +49,7 @@ DEFAULT_CONFIG = {
     "staleTimeout": 60,
     "brokerAddress": "10.174.236.198",
     "brokerPort": 1883,
+    "mqttTopic": "fact/uc/tcp/registers",
     "clientId": "FACT_UC_SCADA_MASTER",
     "keepalive": 60,
     "storageFile": "public.telemetry_readings (Supabase)",
@@ -63,6 +64,20 @@ DEFAULT_CONFIG = {
         "tls": False,
         "stale": True,
     },
+    "recipients": [
+        {
+            "initials": "GM",
+            "name": "General Manager",
+            "detail": "SMS + official email · Critical and high",
+            "tier": "Primary",
+        },
+        {
+            "initials": "SE",
+            "name": "Senior Environmental Engineer",
+            "detail": "Official email · All alarm severity",
+            "tier": "Secondary",
+        },
+    ],
     "lastSaved": "Today at 09:18",
 }
 
@@ -335,7 +350,8 @@ def sync_live_alarms(latest_row: dict[str, Any] | None, tags: list[dict[str, Any
         for t in tags:
             if not t["is_hardware_live"]:
                 continue
-            ch = channels.get(t["tag"])
+            ch_key = (t.get("channel_key") or t["tag"]).upper()
+            ch = channels.get(ch_key)
             if not ch or ch["value"] is None:
                 continue
             val = float(ch["value"])
@@ -393,12 +409,18 @@ def create_tag(payload: dict[str, Any]) -> dict[str, Any]:
         register = int(payload.get("register") or (max_reg + 2))
         limit_h = float(payload["limit_high"])
         limit_hh = float(payload.get("limit_high_high") or round(limit_h * 1.22, 1))
+        is_live = 1 if payload.get("is_hardware_live") else 0
+        channel_key = (payload.get("channel_key") or "").strip().lower() or None
+        if is_live and not channel_key:
+            channel_key = payload["tag"].strip().lower()
+        online = 1 if is_live else 0
+        quality = "Good" if online else "No signal"
         cur = conn.execute(
             """
             INSERT INTO tags (
                 tag, param, plant, area, unit, baseline_value, limit_high, limit_high_high,
                 register, online, quality, calibration, is_hardware_live, channel_key
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'No signal', ?, 0, NULL)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload["tag"].strip().upper(),
@@ -410,11 +432,81 @@ def create_tag(payload: dict[str, Any]) -> dict[str, Any]:
                 limit_h,
                 limit_hh,
                 register,
+                online,
+                quality,
                 payload.get("calibration", "Valid"),
+                is_live,
+                channel_key,
             ),
         )
         row = conn.execute("SELECT * FROM tags WHERE id=?", (cur.lastrowid,)).fetchone()
     return dict(row)
+
+
+def update_tag(tag_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with _get_state_conn() as conn:
+        existing = conn.execute("SELECT * FROM tags WHERE id=?", (tag_id,)).fetchone()
+        if not existing:
+            return None
+
+        new_tag = str(payload.get("tag", existing["tag"])).strip().upper()
+        old_tag = existing["tag"]
+        limit_h = float(payload.get("limit_high", existing["limit_high"]))
+        limit_hh = float(payload.get("limit_high_high", existing["limit_high_high"]))
+        is_live = 1 if payload.get("is_hardware_live", existing["is_hardware_live"]) else 0
+        raw_ch = payload.get("channel_key", existing["channel_key"])
+        channel_key = str(raw_ch).strip().lower() if raw_ch else None
+        if is_live and not channel_key:
+            channel_key = new_tag.lower()
+        if not is_live:
+            channel_key = None
+        online = 1 if is_live else 0
+        quality = "Good" if online else "No signal"
+
+        conn.execute(
+            """
+            UPDATE tags
+            SET tag=?, param=?, plant=?, area=?, unit=?, baseline_value=?,
+                limit_high=?, limit_high_high=?, register=?, online=?, quality=?,
+                calibration=?, is_hardware_live=?, channel_key=?
+            WHERE id=?
+            """,
+            (
+                new_tag,
+                str(payload.get("param", existing["param"])).strip(),
+                str(payload.get("plant", existing["plant"])).strip(),
+                str(payload.get("area", existing["area"])).strip(),
+                str(payload.get("unit", existing["unit"])).strip(),
+                float(payload.get("baseline_value", existing["baseline_value"])),
+                limit_h,
+                limit_hh,
+                int(payload.get("register", existing["register"])),
+                online,
+                quality,
+                str(payload.get("calibration", existing["calibration"])).strip(),
+                is_live,
+                channel_key,
+                tag_id,
+            ),
+        )
+        if new_tag != old_tag:
+            conn.execute("UPDATE alarms SET tag=? WHERE tag=?", (new_tag, old_tag))
+        if not is_live:
+            conn.execute(
+                "UPDATE alarms SET state='Cleared' WHERE tag=? AND state IN ('Active','Unacknowledged')",
+                (new_tag,),
+            )
+        row = conn.execute("SELECT * FROM tags WHERE id=?", (tag_id,)).fetchone()
+    return dict(row)
+
+
+def delete_tag(tag_id: int) -> bool:
+    with _get_state_conn() as conn:
+        existing = conn.execute("SELECT tag FROM tags WHERE id=?", (tag_id,)).fetchone()
+        if not existing:
+            return False
+        conn.execute("DELETE FROM tags WHERE id=?", (tag_id,))
+    return True
 
 
 def get_alarms(hours: int = 720, severity: str = "All severity") -> list[dict[str, Any]]:

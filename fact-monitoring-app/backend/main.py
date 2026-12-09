@@ -17,6 +17,7 @@ from backend.db import (
     acknowledge_alarm,
     acknowledge_all_alarms,
     create_tag,
+    delete_tag,
     fetch_telemetry_rows,
     get_alarms,
     get_all_tags,
@@ -24,6 +25,7 @@ from backend.db import (
     init_state_db,
     set_kv,
     sync_live_alarms,
+    update_tag,
 )
 from backend.mqtt_ingestor import MqttTelemetryIngestor
 
@@ -61,6 +63,23 @@ class NewTagPayload(BaseModel):
     baseline_value: float = 0.0
     modbus_register: int | None = Field(default=None, alias="register")
     calibration: str = "Valid"
+    is_hardware_live: bool = False
+    channel_key: str | None = None
+
+
+class UpdateTagPayload(BaseModel):
+    tag: str | None = None
+    param: str | None = None
+    plant: str | None = None
+    area: str | None = None
+    unit: str | None = None
+    limit_high: float | None = None
+    limit_high_high: float | None = None
+    baseline_value: float | None = None
+    modbus_register: int | None = Field(default=None, alias="register")
+    calibration: str | None = None
+    is_hardware_live: bool | None = None
+    channel_key: str | None = None
 
 
 def _seconds_ago(ts_str: str | None) -> int | None:
@@ -82,7 +101,8 @@ def _merge_live_tags(tags: list[dict[str, Any]], latest_row: dict[str, Any] | No
     merged = []
     for t in tags:
         is_live = bool(t["is_hardware_live"])
-        ch = channels.get(t["tag"]) if is_live else None
+        ch_key = (t.get("channel_key") or t["tag"]).upper()
+        ch = channels.get(ch_key) if is_live else None
         if is_live:
             live_val = ch["value"] if ch and ch["value"] is not None else t["baseline_value"]
             live_ma = ch["ma"] if ch and ch["ma"] is not None else round(4.0 + (live_val / max(t["limit_high"], 1.0)) * 12.0, 2)
@@ -126,6 +146,7 @@ def _merge_live_tags(tags: list[dict[str, Any]], latest_row: dict[str, Any] | No
             "quality": quality,
             "calibration": t["calibration"],
             "isHardwareLive": is_live,
+            "channelKey": (t.get("channel_key") or "").upper(),
         })
     return merged
 
@@ -162,10 +183,12 @@ def get_dashboard():
     advisory_count = sum(1 for a in active_alarms if a["level"] == "Advisory")
     health_pct = round((online_count / max(len(tags), 1)) * 100, 1)
 
-    # Put the 4 live UNO R4 hardware tags first, followed by key plant sensors
-    priority_tags = ["AT2608", "AT2605", "AT2126", "HC901G", "AT207", "AT208", "HC903G", "AT1002", "AI2105"]
+    # Put all live UNO R4 hardware tags first, followed by key plant sensors
+    live_tags = [t for t in tags if t["isHardwareLive"]]
+    live_names = {t["tag"] for t in live_tags}
+    fallback_names = ["AT207", "AT208", "HC903G", "AT1002", "AI2105"]
     by_name = {t["tag"]: t for t in tags}
-    critical_sensors = [by_name[name] for name in priority_tags if name in by_name]
+    critical_sensors = live_tags + [by_name[name] for name in fallback_names if name in by_name and name not in live_names]
 
     chrono_rows = list(reversed(rows[:24]))
     trend_series = [
@@ -227,7 +250,7 @@ def get_tag_trends(tag: str, range: str = Query("8H", pattern="^(1H|8H|24H|7D)$"
 
     points = []
     if match["is_hardware_live"] and rows:
-        key = match["tag"].upper()
+        key = (match.get("channel_key") or match["tag"]).upper()
         for r in reversed(rows):
             ch = r["channels"].get(key)
             if ch and ch["value"] is not None:
@@ -356,9 +379,35 @@ def list_tags():
 def add_tag(payload: NewTagPayload):
     try:
         created = create_tag(payload.model_dump(by_alias=True))
-        return {"tag": _merge_live_tags([created], None)[0]}
+        rows, _, _ = fetch_telemetry_rows(limit=1, offset=0)
+        latest = rows[0] if rows else None
+        if created["is_hardware_live"] and latest:
+            sync_live_alarms(latest, [created])
+        return {"tag": _merge_live_tags([created], latest)[0]}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/tags/{tag_id}")
+def edit_tag(tag_id: int, payload: UpdateTagPayload):
+    data = payload.model_dump(by_alias=True, exclude_none=True)
+    try:
+        updated = update_tag(tag_id, data)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    rows, _, _ = fetch_telemetry_rows(limit=1, offset=0)
+    latest = rows[0] if rows else None
+    sync_live_alarms(latest, [updated])
+    return {"tag": _merge_live_tags([updated], latest)[0]}
+
+
+@app.delete("/api/tags/{tag_id}")
+def remove_tag(tag_id: int):
+    if not delete_tag(tag_id):
+        raise HTTPException(status_code=404, detail="Tag not found")
+    return {"ok": True}
 
 
 @app.get("/api/tags/export")
@@ -380,7 +429,12 @@ def export_tags():
 
 @app.get("/api/config")
 def read_config():
-    return get_kv("config", DEFAULT_CONFIG)
+    stored = get_kv("config", DEFAULT_CONFIG)
+    merged = {**DEFAULT_CONFIG, **stored}
+    merged["toggles"] = {**DEFAULT_CONFIG["toggles"], **(stored.get("toggles") or {})}
+    if not merged.get("recipients"):
+        merged["recipients"] = DEFAULT_CONFIG["recipients"]
+    return merged
 
 
 @app.put("/api/config")

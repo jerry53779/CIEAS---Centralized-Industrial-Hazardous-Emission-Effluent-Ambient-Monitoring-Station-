@@ -51,7 +51,29 @@ export const api = {
     limit_high: number;
     limit_high_high?: number;
     baseline_value?: number;
+    register?: number;
+    calibration?: string;
+    is_hardware_live?: boolean;
+    channel_key?: string | null;
   }) => request<{ tag: TagRecord }>("/api/tags", { method: "POST", body: JSON.stringify(payload) }),
+  updateTag: (
+    id: number,
+    payload: {
+      tag?: string;
+      param?: string;
+      plant?: string;
+      area?: string;
+      unit?: string;
+      limit_high?: number;
+      limit_high_high?: number;
+      baseline_value?: number;
+      register?: number;
+      calibration?: string;
+      is_hardware_live?: boolean;
+      channel_key?: string | null;
+    }
+  ) => request<{ tag: TagRecord }>(`/api/tags/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteTag: (id: number) => request<{ ok: boolean }>(`/api/tags/${id}`, { method: "DELETE" }),
   getConfig: () => request<SystemConfig>("/api/config"),
   saveConfig: (payload: SystemConfig) =>
     request<SystemConfig>("/api/config", { method: "PUT", body: JSON.stringify(payload) }),

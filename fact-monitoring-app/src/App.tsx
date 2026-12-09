@@ -9,7 +9,13 @@ import { LiveTrendView } from "@/components/LiveTrendView";
 import { TagDetailView } from "@/components/TagDetailView";
 import { TagRegisterView } from "@/components/TagRegisterView";
 import { UserProfileView } from "@/components/UserProfileView";
-import type { DashboardPayload, TagRecord, TagTrendResponse, UserProfile } from "@/types";
+import type {
+  DashboardPayload,
+  SystemConfig,
+  TagRecord,
+  TagTrendResponse,
+  UserProfile,
+} from "@/types";
 
 const navItems: { label: string; icon: IconName }[] = [
   { label: "Overview", icon: "grid" },
@@ -31,6 +37,10 @@ export default function App() {
   const [expanded, setExpanded] = useState(false);
   const [detailTagName, setDetailTagName] = useState<string>("AT2608");
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [sysConfig, setSysConfig] = useState<SystemConfig | null>(null);
+  const [configEditTag, setConfigEditTag] = useState<TagRecord | null>(null);
+
+  const pollMs = Math.max(1, sysConfig?.scanInterval ?? 5) * 1000;
 
   const loadDashboard = useCallback(() => {
     api
@@ -42,13 +52,19 @@ export default function App() {
   useEffect(() => {
     loadDashboard();
     api.getProfile().then(setProfile).catch(() => {});
-    const dashTimer = window.setInterval(loadDashboard, 5000);
+    api.getConfig().then(setSysConfig).catch(() => {});
     const clockTimer = window.setInterval(() => setClock(new Date()), 1000);
     return () => {
-      window.clearInterval(dashTimer);
       window.clearInterval(clockTimer);
     };
   }, [loadDashboard]);
+
+  useEffect(() => {
+    const dashTimer = window.setInterval(loadDashboard, pollMs);
+    return () => {
+      window.clearInterval(dashTimer);
+    };
+  }, [loadDashboard, pollMs]);
 
   useEffect(() => {
     let active = true;
@@ -61,12 +77,12 @@ export default function App() {
         .catch(() => {});
     };
     loadTrend();
-    const timer = window.setInterval(loadTrend, 5000);
+    const timer = window.setInterval(loadTrend, pollMs);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [selectedTagName, overviewRange]);
+  }, [selectedTagName, overviewRange, pollMs]);
 
   const criticalSensors = dashboard?.criticalSensors ?? [];
   const allTags = dashboard?.tags ?? [];
@@ -213,7 +229,10 @@ export default function App() {
             <span>Tag register</span>
           </button>
           <button
-            onClick={() => setActiveNav("Configuration")}
+            onClick={() => {
+              setConfigEditTag(null);
+              setActiveNav("Configuration");
+            }}
             className={activeNav === "Configuration" ? "active" : ""}
           >
             <Icon name="settings" />
@@ -348,6 +367,10 @@ export default function App() {
             <TagDetailView
               item={selectedDetailTag}
               onBack={() => setActiveNav("Active tags")}
+              onEdit={(tag) => {
+                setConfigEditTag(tag);
+                setActiveNav("Configuration");
+              }}
             />
           ) : activeNav === "Tag register" ? (
             <TagRegisterView
@@ -359,7 +382,12 @@ export default function App() {
               onTagCreated={loadDashboard}
             />
           ) : activeNav === "Configuration" ? (
-            <ConfigurationView />
+            <ConfigurationView
+              tags={allTags}
+              initialTagToEdit={configEditTag}
+              onTagsChanged={loadDashboard}
+              onConfigSaved={setSysConfig}
+            />
           ) : activeNav === "User profile" ? (
             <UserProfileView onProfileUpdated={setProfile} />
           ) : (
@@ -789,9 +817,9 @@ export default function App() {
           )}
 
           <footer>
-            <span>FACT–UC Central Monitoring System · Build 4.2.18</span>
+            <span>{sysConfig?.stationName ?? "FACT–UC Central Monitoring System"} · Build 4.2.18</span>
             <span>
-              <i /> {dashboard?.source === "supabase" ? "Supabase connected" : "Local SQLite active"} · 5s scan cycle · <strong>{plant}</strong>
+              <i /> {dashboard?.source === "supabase" ? "Supabase connected" : "Local SQLite active"} · {sysConfig?.scanInterval ?? 5}s scan cycle · <strong>{plant}</strong>
             </span>
           </footer>
         </div>
