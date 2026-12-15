@@ -16,6 +16,7 @@ from backend.db import (
     DEFAULT_PROFILE,
     acknowledge_alarm,
     acknowledge_all_alarms,
+    build_config_channels_payload,
     create_tag,
     delete_tag,
     fetch_telemetry_rows,
@@ -29,17 +30,15 @@ from backend.db import (
 )
 from backend.mqtt_ingestor import MqttTelemetryIngestor
 
-ingestor = MqttTelemetryIngestor()
+ingestor = MqttTelemetryIngestor(ingest_telemetry=ENABLE_MQTT_INGESTOR, verbose=False)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_state_db()
-    if ENABLE_MQTT_INGESTOR:
-        ingestor.start()
+    ingestor.start()
     yield
-    if ENABLE_MQTT_INGESTOR:
-        ingestor.stop()
+    ingestor.stop()
 
 
 app = FastAPI(title="FACT-UC Central Monitoring API", version="4.2.18", lifespan=lifespan)
@@ -60,6 +59,13 @@ class NewTagPayload(BaseModel):
     unit: str
     limit_high: float
     limit_high_high: float | None = None
+    limit_low: float | None = None
+    lrv: float | None = 0.0
+    urv: float | None = None
+    board: int | None = 1
+    pin: str | None = None
+    session_name: str | None = None
+    description: str | None = None
     baseline_value: float = 0.0
     modbus_register: int | None = Field(default=None, alias="register")
     calibration: str = "Valid"
@@ -75,6 +81,13 @@ class UpdateTagPayload(BaseModel):
     unit: str | None = None
     limit_high: float | None = None
     limit_high_high: float | None = None
+    limit_low: float | None = None
+    lrv: float | None = None
+    urv: float | None = None
+    board: int | None = None
+    pin: str | None = None
+    session_name: str | None = None
+    description: str | None = None
     baseline_value: float | None = None
     modbus_register: int | None = Field(default=None, alias="register")
     calibration: str | None = None
@@ -102,20 +115,32 @@ def _merge_live_tags(tags: list[dict[str, Any]], latest_row: dict[str, Any] | No
     for t in tags:
         is_live = bool(t["is_hardware_live"])
         ch_key = (t.get("channel_key") or t["tag"]).upper()
-        ch = channels.get(ch_key) if is_live else None
-        if is_live:
-            live_val = ch["value"] if ch and ch["value"] is not None else t["baseline_value"]
-            live_ma = ch["ma"] if ch and ch["ma"] is not None else round(4.0 + (live_val / max(t["limit_high"], 1.0)) * 12.0, 2)
-            live_raw = ch["raw"] if ch else None
-            fault = bool(ch["fault"]) if ch else False
-            online = (ch is not None and ch["value"] is not None) and (not fault)
-            tone = "warning" if (fault or live_val >= t["limit_high"]) else "normal"
+        ch = (channels.get(ch_key) or channels.get(t["tag"].upper())) if is_live else None
+
+        if is_live and ch is not None and ch.get("value") is not None:
+            live_val = float(ch["value"])
+            live_ma = float(ch["ma"]) if ch.get("ma") is not None else round(4.0 + (live_val / max(t["limit_high"], 1.0)) * 12.0, 2)
+            live_raw = ch.get("raw")
+            fault = bool(ch.get("fault"))
+            online = not fault
+            limit_low = t.get("limit_low")
+            below_low = limit_low is not None and live_val < float(limit_low)
+            tone = "warning" if (fault or live_val >= t["limit_high"] or below_low) else "normal"
             last_seen = (
                 f"{ago} sec ago" if (ago is not None and ago < 120)
                 else f"{max(1, ago // 60)} min ago" if ago is not None
                 else "Waiting"
             )
-            quality = "Fault" if fault else ("Good" if online else "No signal")
+            quality = "Fault" if fault else "Good"
+        elif is_live:
+            live_val = 0.0
+            live_ma = 0.0
+            live_raw = None
+            fault = False
+            online = False
+            tone = "normal"
+            last_seen = "Waiting"
+            quality = "No signal"
         else:
             live_val = 0.0
             live_ma = 0.0
@@ -139,6 +164,13 @@ def _merge_live_tags(tags: list[dict[str, Any]], latest_row: dict[str, Any] | No
             "fault": fault,
             "limit": float(t["limit_high"]),
             "highHigh": float(t["limit_high_high"]),
+            "limitLow": float(t["limit_low"]) if t.get("limit_low") is not None else None,
+            "lrv": float(t["lrv"]) if t.get("lrv") is not None else 0.0,
+            "urv": float(t["urv"]) if t.get("urv") is not None else 100.0,
+            "board": int(t["board"]) if t.get("board") is not None else 1,
+            "pin": t.get("pin") or "",
+            "sessionName": t.get("session_name") or "",
+            "description": t.get("description") or "",
             "register": int(t["register"]),
             "online": online,
             "tone": tone,
@@ -163,7 +195,7 @@ def health():
         "lastWriteSecondsAgo": _seconds_ago(latest["received_at"]) if latest else None,
         "scanIntervalSeconds": APPEND_INTERVAL_SECONDS,
         "mqttIngestorEnabled": ENABLE_MQTT_INGESTOR,
-        "mqttConnected": ingestor.connected if ENABLE_MQTT_INGESTOR else None,
+        "mqttConnected": ingestor.connected,
     }
 
 
@@ -191,16 +223,16 @@ def get_dashboard():
     critical_sensors = live_tags + [by_name[name] for name in fallback_names if name in by_name and name not in live_names]
 
     chrono_rows = list(reversed(rows[:24]))
-    trend_series = [
-        {
+    live_tag_names = [t["tag"] for t in raw_tags if t["is_hardware_live"]]
+    trend_series = []
+    for r in chrono_rows:
+        pt: dict[str, Any] = {
             "time": r["received_at"][11:19] if len(r["received_at"]) >= 19 else r["received_at"],
-            "AT2608": r["channels"]["AT2608"]["value"],
-            "AT2605": r["channels"]["AT2605"]["value"],
-            "AT2126": r["channels"]["AT2126"]["value"],
-            "HC901G": r["channels"]["HC901G"]["value"],
         }
-        for r in chrono_rows
-    ]
+        for t_name in live_tag_names:
+            ch_entry = r["channels"].get(t_name.upper())
+            pt[t_name] = ch_entry.get("value") if ch_entry else None
+        trend_series.append(pt)
 
     area_rows = [
         {"name": "Ammonia plant", "screens": 13, "health": 92, "status": f"{max(1, critical_or_high)} attention" if critical_or_high else "Nominal"},
@@ -251,18 +283,19 @@ def get_tag_trends(tag: str, range: str = Query("8H", pattern="^(1H|8H|24H|7D)$"
     points = []
     if match["is_hardware_live"] and rows:
         key = (match.get("channel_key") or match["tag"]).upper()
+        alt_key = match["tag"].upper()
         for r in reversed(rows):
-            ch = r["channels"].get(key)
-            if ch and ch["value"] is not None:
+            ch = r["channels"].get(key) or r["channels"].get(alt_key)
+            if ch and ch.get("value") is not None:
                 ts = r["received_at"]
                 label = ts[11:16] if len(ts) >= 16 else ts
                 points.append({
                     "time": ts,
                     "label": label,
                     "value": float(ch["value"]),
-                    "ma": float(ch["ma"]) if ch["ma"] is not None else None,
-                    "raw": ch["raw"],
-                    "fault": bool(ch["fault"]),
+                    "ma": float(ch["ma"]) if ch.get("ma") is not None else None,
+                    "raw": ch.get("raw"),
+                    "fault": bool(ch.get("fault")),
                 })
 
     vals = [p["value"] for p in points] if points else [0.0]
@@ -297,24 +330,26 @@ def get_historian(
 @app.get("/api/historian/export")
 def export_historian(hours: int | None = Query(None)):
     rows, _, _ = fetch_telemetry_rows(limit=1000, offset=0, hours=hours)
+    live_tags = [t["tag"] for t in get_all_tags() if t["is_hardware_live"]]
+    if not live_tags:
+        live_tags = ["AT2608", "AT2605", "AT2126", "HC901G"]
+
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([
-        "id", "received_at", "device_ip", "mqtt_topic",
-        "at2608_val", "at2608_ma", "at2608_raw", "at2608_fault",
-        "at2605_val", "at2605_ma", "at2605_raw", "at2605_fault",
-        "at2126_val", "at2126_ma", "at2126_raw", "at2126_fault",
-        "hc901g_val", "hc901g_ma", "hc901g_raw", "hc901g_fault",
-    ])
+    header = ["id", "received_at", "device_ip", "mqtt_topic"]
+    for t_name in live_tags:
+        prefix = t_name.lower()
+        header.extend([f"{prefix}_val", f"{prefix}_ma", f"{prefix}_raw", f"{prefix}_fault"])
+    writer.writerow(header)
+
     for r in rows:
         c = r["channels"]
-        writer.writerow([
-            r["id"], r["received_at"], r["device_ip"], r["mqtt_topic"],
-            c["AT2608"]["value"], c["AT2608"]["ma"], c["AT2608"]["raw"], c["AT2608"]["fault"],
-            c["AT2605"]["value"], c["AT2605"]["ma"], c["AT2605"]["raw"], c["AT2605"]["fault"],
-            c["AT2126"]["value"], c["AT2126"]["ma"], c["AT2126"]["raw"], c["AT2126"]["fault"],
-            c["HC901G"]["value"], c["HC901G"]["ma"], c["HC901G"]["raw"], c["HC901G"]["fault"],
-        ])
+        row_out: list[Any] = [r["id"], r["received_at"], r["device_ip"], r["mqtt_topic"]]
+        for t_name in live_tags:
+            ch = c.get(t_name.upper(), {})
+            row_out.extend([ch.get("value"), ch.get("ma"), ch.get("raw"), ch.get("fault")])
+        writer.writerow(row_out)
+
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
@@ -368,6 +403,12 @@ def export_alarms(hours: int = Query(720), severity: str = Query("All severity")
     )
 
 
+def _sync_and_publish_config() -> bool:
+    ingestor.refresh_config_cache()
+    payload = build_config_channels_payload(source="cieas")
+    return ingestor.publish_config(payload)
+
+
 @app.get("/api/tags")
 def list_tags():
     rows, _, _ = fetch_telemetry_rows(limit=1, offset=0)
@@ -383,6 +424,7 @@ def add_tag(payload: NewTagPayload):
         latest = rows[0] if rows else None
         if created["is_hardware_live"] and latest:
             sync_live_alarms(latest, [created])
+        _sync_and_publish_config()
         return {"tag": _merge_live_tags([created], latest)[0]}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -390,7 +432,7 @@ def add_tag(payload: NewTagPayload):
 
 @app.put("/api/tags/{tag_id}")
 def edit_tag(tag_id: int, payload: UpdateTagPayload):
-    data = payload.model_dump(by_alias=True, exclude_none=True)
+    data = payload.model_dump(by_alias=True, exclude_unset=True)
     try:
         updated = update_tag(tag_id, data)
     except Exception as exc:
@@ -400,6 +442,7 @@ def edit_tag(tag_id: int, payload: UpdateTagPayload):
     rows, _, _ = fetch_telemetry_rows(limit=1, offset=0)
     latest = rows[0] if rows else None
     sync_live_alarms(latest, [updated])
+    _sync_and_publish_config()
     return {"tag": _merge_live_tags([updated], latest)[0]}
 
 
@@ -407,6 +450,7 @@ def edit_tag(tag_id: int, payload: UpdateTagPayload):
 def remove_tag(tag_id: int):
     if not delete_tag(tag_id):
         raise HTTPException(status_code=404, detail="Tag not found")
+    _sync_and_publish_config()
     return {"ok": True}
 
 

@@ -234,7 +234,11 @@ export function TagRegisterView({
                   <td>{String(item.id).padStart(2, "0")}</td>
                   <td>
                     <strong className="directory-tag">{item.tag}</strong>
-                    {item.isHardwareLive && <small className="hardware-chip">UNO R4</small>}
+                    {item.isHardwareLive && (
+                      <small className="hardware-chip">
+                        UNO R4 · B{item.board ?? 1} {item.pin || ""}
+                      </small>
+                    )}
                   </td>
                   <td>
                     <strong>{item.plant}</strong>
@@ -245,7 +249,7 @@ export function TagRegisterView({
                     <code>{item.register}</code>
                   </td>
                   <td>
-                    0 – {(item.highHigh * 1.5).toFixed(item.unit === "pH" ? 1 : 0)} {item.unit}
+                    {item.lrv ?? 0} – {item.urv ?? (item.highHigh * 1.5).toFixed(item.unit === "pH" ? 1 : 0)} {item.unit}
                   </td>
                   <td>
                     <span className="threshold-h">{item.limit}</span> /{" "}

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/api";
 import { Icon } from "@/components/Icon";
-import type { HistorianRow } from "@/types";
+import type { HistorianRow, TagRecord } from "@/types";
 
-export function HistorianView() {
+export function HistorianView({ liveTags = [] }: { liveTags?: TagRecord[] }) {
   const [rows, setRows] = useState<HistorianRow[]>([]);
   const [total, setTotal] = useState(0);
   const [source, setSource] = useState("supabase");
@@ -30,6 +30,38 @@ export function HistorianView() {
 
   const latest = rows[0];
 
+  const columns = useMemo(() => {
+    const unitByTag = new Map<string, string>();
+    const orderedTags: string[] = [];
+
+    for (const t of liveTags) {
+      const key = t.tag.toUpperCase();
+      unitByTag.set(key, t.unit);
+      if (!orderedTags.includes(key)) orderedTags.push(key);
+    }
+
+    for (const r of rows) {
+      for (const chKey of Object.keys(r.channels || {})) {
+        const upper = chKey.toUpperCase();
+        if (!orderedTags.includes(upper)) orderedTags.push(upper);
+      }
+    }
+
+    if (orderedTags.length === 0) {
+      return [
+        { tag: "AT2608", unit: "mg/L" },
+        { tag: "AT2605", unit: "pH" },
+        { tag: "AT2126", unit: "mg/Nm³" },
+        { tag: "HC901G", unit: "%LEL" },
+      ];
+    }
+
+    return orderedTags.map((tag) => ({
+      tag,
+      unit: unitByTag.get(tag) ?? "",
+    }));
+  }, [liveTags, rows]);
+
   return (
     <div className="alarm-center">
       <section className="tag-status-strip">
@@ -50,7 +82,7 @@ export function HistorianView() {
           <div>
             <small>HARDWARE GATEWAY</small>
             <strong>{latest?.device_ip ?? "192.168.1.50"}</strong>
-            <em>Topic: {latest?.mqtt_topic ?? "fact/uc/tcp/registers"}</em>
+            <em>Topic: {latest?.mqtt_topic ?? "fact/+/tcp/registers"}</em>
           </div>
         </article>
         <article>
@@ -74,7 +106,7 @@ export function HistorianView() {
             <strong style={{ fontSize: "14px" }}>
               {latest ? latest.received_at.slice(0, 19).replace("T", " ") : "—"}
             </strong>
-            <em>4 UNO R4 channels</em>
+            <em>{columns.length} UNO R4 channels</em>
           </div>
         </article>
       </section>
@@ -131,10 +163,12 @@ export function HistorianView() {
                 <th>ID</th>
                 <th>TIMESTAMP</th>
                 <th>DEVICE IP</th>
-                <th>AT2608 (mg/L)</th>
-                <th>AT2605 (pH)</th>
-                <th>AT2126 (mg/Nm³)</th>
-                <th>HC901G (%LEL)</th>
+                {columns.map((col) => (
+                  <th key={col.tag}>
+                    {col.tag}
+                    {col.unit ? ` (${col.unit})` : ""}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -147,14 +181,14 @@ export function HistorianView() {
                     <time>{row.received_at.slice(0, 19).replace("T", " ")}</time>
                   </td>
                   <td>{row.device_ip}</td>
-                  {(["AT2608", "AT2605", "AT2126", "HC901G"] as const).map((ch) => {
-                    const c = row.channels[ch];
+                  {columns.map((col) => {
+                    const c = row.channels?.[col.tag];
                     return (
-                      <td key={ch}>
+                      <td key={col.tag}>
                         <div className="event-cell">
-                          <strong className="mono-value">{c.value ?? "—"}</strong>
+                          <strong className="mono-value">{c?.value ?? "—"}</strong>
                           <small>
-                            {c.ma ?? "—"} mA · ADC {c.raw ?? "—"}
+                            {c?.ma ?? "—"} mA · ADC {c?.raw ?? "—"}
                           </small>
                         </div>
                       </td>

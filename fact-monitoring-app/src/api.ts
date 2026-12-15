@@ -50,6 +50,13 @@ export const api = {
     unit: string;
     limit_high: number;
     limit_high_high?: number;
+    limit_low?: number | null;
+    lrv?: number;
+    urv?: number;
+    board?: number;
+    pin?: string | null;
+    session_name?: string;
+    description?: string;
     baseline_value?: number;
     register?: number;
     calibration?: string;
@@ -66,6 +73,13 @@ export const api = {
       unit?: string;
       limit_high?: number;
       limit_high_high?: number;
+      limit_low?: number | null;
+      lrv?: number;
+      urv?: number;
+      board?: number;
+      pin?: string | null;
+      session_name?: string;
+      description?: string;
       baseline_value?: number;
       register?: number;
       calibration?: string;

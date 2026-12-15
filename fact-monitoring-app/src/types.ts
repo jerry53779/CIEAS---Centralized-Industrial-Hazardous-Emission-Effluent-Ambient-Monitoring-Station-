@@ -11,6 +11,13 @@ export interface TagRecord {
   fault: boolean;
   limit: number;
   highHigh: number;
+  limitLow?: number | null;
+  lrv?: number;
+  urv?: number;
+  board?: number;
+  pin?: string;
+  sessionName?: string;
+  description?: string;
   register: number;
   online: boolean;
   tone: "normal" | "warning";
@@ -42,13 +49,9 @@ export interface AreaRow {
   status: string;
 }
 
-export interface TrendSeriesPoint {
+export type TrendSeriesPoint = {
   time: string;
-  AT2608: number | null;
-  AT2605: number | null;
-  AT2126: number | null;
-  HC901G: number | null;
-}
+} & Record<string, string | number | null>;
 
 export interface DashboardPayload {
   source: string;
@@ -95,15 +98,21 @@ export interface TagTrendResponse {
   }[];
 }
 
+export interface HistorianChannelReading {
+  raw: number | null;
+  ma: number | null;
+  value: number | null;
+  fault: boolean;
+  pin?: string;
+  board?: number;
+}
+
 export interface HistorianRow {
   id: number;
   received_at: string;
   device_ip: string;
   mqtt_topic: string;
-  channels: Record<
-    "AT2608" | "AT2605" | "AT2126" | "HC901G",
-    { raw: number | null; ma: number | null; value: number | null; fault: boolean }
-  >;
+  channels: Record<string, HistorianChannelReading>;
 }
 
 export interface NotificationRecipient {

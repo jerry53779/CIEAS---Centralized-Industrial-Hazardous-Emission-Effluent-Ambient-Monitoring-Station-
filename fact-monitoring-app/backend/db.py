@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -107,12 +108,30 @@ SEED_ALARMS = [
 ]
 
 
-def _get_state_conn() -> sqlite3.Connection:
+HARDWARE_DEFAULTS = {
+    "AT2608": {"board": 1, "pin": "A0", "lrv": 0.0, "urv": 50.0, "session_name": "Ammonia — ETP Outlet 1", "description": "ETP OUTLET 1 NH3-N ANALYZER (UNO R4 · A0)"},
+    "AT2605": {"board": 1, "pin": "A1", "lrv": 0.0, "urv": 14.0, "session_name": "Ammonia — ETP Outlet 1", "description": "ETP OUTLET 1 EFFLUENT PH (UNO R4 · A1)"},
+    "AT2126": {"board": 1, "pin": "A2", "lrv": 0.0, "urv": 1200.0, "session_name": "Captive Power — 200T Boiler Stack", "description": "200T BOILER STACK ANALYZER (UNO R4 · A2)"},
+    "HC901G": {"board": 1, "pin": "A3", "lrv": 0.0, "urv": 100.0, "session_name": "Ammonia — H201 Floor 1", "description": "HYDROCARBON DETECTOR (UNO R4 · A3)"},
+}
+
+
+@contextmanager
+def _get_state_conn():
     db_path = Path(APP_STATE_DB_PATH)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
     conn.row_factory = sqlite3.Row
-    return conn
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_state_db() -> None:
@@ -134,7 +153,14 @@ def init_state_db() -> None:
                 quality TEXT NOT NULL DEFAULT 'Good',
                 calibration TEXT NOT NULL DEFAULT 'Valid',
                 is_hardware_live INTEGER NOT NULL DEFAULT 0,
-                channel_key TEXT
+                channel_key TEXT,
+                lrv REAL DEFAULT 0.0,
+                urv REAL DEFAULT 100.0,
+                limit_low REAL,
+                board INTEGER DEFAULT 1,
+                pin TEXT,
+                session_name TEXT,
+                description TEXT
             );
 
             CREATE TABLE IF NOT EXISTS alarms (
@@ -157,11 +183,27 @@ def init_state_db() -> None:
             """
         )
 
+        # Idempotent schema migration for existing app_state.db
+        existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tags)").fetchall()}
+        migrations = [
+            ("lrv", "REAL DEFAULT 0.0"),
+            ("urv", "REAL DEFAULT 100.0"),
+            ("limit_low", "REAL"),
+            ("board", "INTEGER DEFAULT 1"),
+            ("pin", "TEXT"),
+            ("session_name", "TEXT"),
+            ("description", "TEXT"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE tags ADD COLUMN {col_name} {col_def}")
+
         tag_count = conn.execute("SELECT COUNT(*) FROM tags").fetchone()[0]
         if tag_count == 0:
             rows = []
             for index, tag in enumerate(ALL_TAG_NAMES):
                 override = KNOWN_OVERRIDES.get(tag, {})
+                hw = HARDWARE_DEFAULTS.get(tag, {})
                 plant = (
                     "Ammonia Plant" if index < 35 else
                     "Captive Power Plant" if index < 50 else
@@ -215,16 +257,37 @@ def init_state_db() -> None:
                 rows.append((
                     tag, param, plant, area, unit, value, limit_high, limit_hh,
                     40001 + index * 2, online, quality, calibration,
-                    1 if channel_key else 0, channel_key
+                    1 if channel_key else 0, channel_key,
+                    float(hw.get("lrv", 0.0)), float(hw.get("urv", round(limit_hh * 1.5, 1))),
+                    None, int(hw.get("board", 1)), hw.get("pin"),
+                    hw.get("session_name") or f"{plant} — {area}",
+                    hw.get("description") or f"{param} ({area})",
                 ))
             conn.executemany(
                 """
                 INSERT INTO tags (
                     tag, param, plant, area, unit, baseline_value, limit_high, limit_high_high,
-                    register, online, quality, calibration, is_hardware_live, channel_key
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    register, online, quality, calibration, is_hardware_live, channel_key,
+                    lrv, urv, limit_low, board, pin, session_name, description
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
+            )
+
+        # Backfill pin/lrv/urv on pre-existing Board 1 live rows if missing
+        for hw_tag, hw in HARDWARE_DEFAULTS.items():
+            conn.execute(
+                """
+                UPDATE tags
+                SET board = COALESCE(board, ?),
+                    pin = COALESCE(pin, ?),
+                    lrv = CASE WHEN lrv IS NULL THEN ? ELSE lrv END,
+                    urv = CASE WHEN urv IS NULL OR (urv = 100.0 AND ? != 100.0) THEN ? ELSE urv END,
+                    session_name = COALESCE(session_name, ?),
+                    description = COALESCE(description, ?)
+                WHERE UPPER(tag) = ? AND pin IS NULL
+                """,
+                (hw["board"], hw["pin"], hw["lrv"], hw["urv"], hw["urv"], hw["session_name"], hw["description"], hw_tag),
             )
 
         # Ensure only active MQTT hardware channels are marked online; all others stay offline
@@ -257,6 +320,49 @@ def init_state_db() -> None:
             conn.execute("INSERT INTO kv_store (key, value) VALUES ('profile', ?)", (json.dumps(DEFAULT_PROFILE),))
 
 
+def _extract_channels(raw_payload: Any, legacy_row: Any) -> dict[str, dict[str, Any]]:
+    channels: dict[str, dict[str, Any]] = {}
+    payload_obj: dict[str, Any] | None = None
+    if isinstance(raw_payload, dict):
+        payload_obj = raw_payload
+    elif isinstance(raw_payload, str) and raw_payload.strip():
+        try:
+            parsed = json.loads(raw_payload)
+            if isinstance(parsed, dict):
+                payload_obj = parsed
+        except Exception:
+            payload_obj = None
+
+    if payload_obj and isinstance(payload_obj.get("channels"), dict):
+        for ch_name, entry in payload_obj["channels"].items():
+            if not isinstance(entry, dict):
+                continue
+            channels[str(ch_name).upper()] = {
+                "raw": entry.get("raw"),
+                "ma": entry.get("ma"),
+                "value": entry.get("value"),
+                "fault": bool(entry.get("fault", False)),
+                "pin": entry.get("pin"),
+                "board": entry.get("board"),
+            }
+
+    # Fallback to legacy Board 1 columns for historical rows
+    if not channels:
+        for ch in LIVE_CHANNELS:
+            raw_v = legacy_row[f"{ch}_raw"] if isinstance(legacy_row, sqlite3.Row) else legacy_row.get(f"{ch}_raw")
+            ma_v = legacy_row[f"{ch}_ma"] if isinstance(legacy_row, sqlite3.Row) else legacy_row.get(f"{ch}_ma")
+            val_v = legacy_row[f"{ch}_val"] if isinstance(legacy_row, sqlite3.Row) else legacy_row.get(f"{ch}_val")
+            fault_v = legacy_row[f"{ch}_fault"] if isinstance(legacy_row, sqlite3.Row) else legacy_row.get(f"{ch}_fault")
+            if raw_v is not None or ma_v is not None or val_v is not None:
+                channels[ch.upper()] = {
+                    "raw": raw_v,
+                    "ma": ma_v,
+                    "value": val_v,
+                    "fault": bool(fault_v),
+                }
+    return channels
+
+
 def _normalize_pg_row(row: dict[str, Any]) -> dict[str, Any]:
     ts = row["received_at_local"]
     ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
@@ -265,33 +371,18 @@ def _normalize_pg_row(row: dict[str, Any]) -> dict[str, Any]:
         "received_at": ts_iso,
         "device_ip": row.get("device_ip") or "192.168.1.50",
         "mqtt_topic": row.get("mqtt_topic") or "fact/uc/tcp/registers",
-        "channels": {
-            ch.upper(): {
-                "raw": row.get(f"{ch}_raw"),
-                "ma": row.get(f"{ch}_ma"),
-                "value": row.get(f"{ch}_val"),
-                "fault": bool(row.get(f"{ch}_fault")),
-            }
-            for ch in LIVE_CHANNELS
-        },
+        "channels": _extract_channels(row.get("raw_payload"), row),
     }
 
 
 def _normalize_sqlite_row(row: sqlite3.Row) -> dict[str, Any]:
+    raw_payload = row["raw_payload"] if "raw_payload" in row.keys() else None
     return {
         "id": row["id"],
         "received_at": row["received_at"],
         "device_ip": row["device_ip"] or "192.168.1.50",
         "mqtt_topic": "fact/uc/tcp/registers",
-        "channels": {
-            ch.upper(): {
-                "raw": row[f"{ch}_raw"],
-                "ma": row[f"{ch}_ma"],
-                "value": row[f"{ch}_val"],
-                "fault": bool(row[f"{ch}_fault"]),
-            }
-            for ch in LIVE_CHANNELS
-        },
+        "channels": _extract_channels(raw_payload, row),
     }
 
 
@@ -315,7 +406,8 @@ def fetch_telemetry_rows(limit: int = 100, offset: int = 0, hours: int | None = 
                            at2608_raw, at2608_ma, at2608_val, at2608_fault,
                            at2605_raw, at2605_ma, at2605_val, at2605_fault,
                            at2126_raw, at2126_ma, at2126_val, at2126_fault,
-                           hc901g_raw, hc901g_ma, hc901g_val, hc901g_fault
+                           hc901g_raw, hc901g_ma, hc901g_val, hc901g_fault,
+                           raw_payload
                     FROM public.telemetry_readings
                     {where_clause}
                     ORDER BY id DESC
@@ -351,18 +443,19 @@ def sync_live_alarms(latest_row: dict[str, Any] | None, tags: list[dict[str, Any
             if not t["is_hardware_live"]:
                 continue
             ch_key = (t.get("channel_key") or t["tag"]).upper()
-            ch = channels.get(ch_key)
-            if not ch or ch["value"] is None:
+            ch = channels.get(ch_key) or channels.get(t["tag"].upper())
+            if not ch or ch.get("value") is None:
                 continue
             val = float(ch["value"])
-            fault = bool(ch["fault"])
+            fault = bool(ch.get("fault"))
+            limit_low = t.get("limit_low")
             limit_h = float(t["limit_high"])
             limit_hh = float(t["limit_high_high"])
 
             if fault:
                 level = "Critical"
                 msg = f"{t['param']} loop signal fault"
-                val_str = f"{ch['ma']} mA"
+                val_str = f"{ch.get('ma')} mA"
             elif val >= limit_hh:
                 level = "Critical"
                 msg = f"{t['param']} above high-high threshold"
@@ -370,6 +463,10 @@ def sync_live_alarms(latest_row: dict[str, Any] | None, tags: list[dict[str, Any
             elif val >= limit_h:
                 level = "High"
                 msg = f"{t['param']} above high threshold"
+                val_str = f"{val:g} {t['unit']}"
+            elif limit_low is not None and val < float(limit_low):
+                level = "High"
+                msg = f"{t['param']} below low threshold"
                 val_str = f"{val:g} {t['unit']}"
             else:
                 conn.execute(
@@ -403,30 +500,174 @@ def get_all_tags() -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def sync_channels_from_mqtt(channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Upsert live channels from retained MQTT config sync payload and deactivate removed ones."""
+    synced_ids: list[int] = []
+    with _get_state_conn() as conn:
+        for ch in channels:
+            tag = str(ch.get("tag") or "").strip().upper()
+            if not tag:
+                continue
+            board = int(ch.get("board") or 1)
+            raw_pin = ch.get("pin")
+            pin = str(raw_pin).strip().upper() if raw_pin else None
+
+            existing = conn.execute("SELECT * FROM tags WHERE UPPER(tag) = ?", (tag,)).fetchone()
+            if existing is None and pin:
+                existing = conn.execute(
+                    "SELECT * FROM tags WHERE board = ? AND UPPER(pin) = ? ORDER BY is_hardware_live DESC, id ASC LIMIT 1",
+                    (board, pin),
+                ).fetchone()
+
+            param = str(ch.get("param") or (existing["param"] if existing else "Gas analyzer")).strip()
+            plant = str(ch.get("plant") or (existing["plant"] if existing else "Ammonia Plant")).strip()
+            area = str(ch.get("section") or ch.get("area") or (existing["area"] if existing else "Process Area")).strip()
+            unit = str(ch.get("unit") or (existing["unit"] if existing else "mg/L")).strip()
+            lrv = float(ch["lrv"]) if ch.get("lrv") is not None else float(existing["lrv"] if existing and existing["lrv"] is not None else 0.0)
+            urv = float(ch["urv"]) if ch.get("urv") is not None else float(existing["urv"] if existing and existing["urv"] is not None else 100.0)
+            low_raw = ch.get("low", ch.get("limit_low"))
+            limit_low = float(low_raw) if low_raw is not None and low_raw != "" else None
+            limit_h = float(ch["h"]) if ch.get("h") is not None else float(ch.get("limit_high") or (existing["limit_high"] if existing else 100.0))
+            limit_hh = float(ch["hh"]) if ch.get("hh") is not None else float(ch.get("limit_high_high") or round(limit_h * 1.22, 1))
+            reg_raw = ch.get("reg", ch.get("register"))
+            if reg_raw is not None:
+                register = int(reg_raw)
+            elif existing:
+                register = int(existing["register"])
+            else:
+                max_reg = conn.execute("SELECT COALESCE(MAX(register), 40001) FROM tags").fetchone()[0]
+                register = int(max_reg) + 2
+            session_name = str(ch.get("sessionName") or ch.get("session_name") or f"{plant} — {area}").strip()
+            description = str(ch.get("desc") or ch.get("description") or f"{param} ({area})").strip()
+
+            if existing is not None:
+                old_tag = existing["tag"]
+                conn.execute(
+                    """
+                    UPDATE tags
+                    SET tag=?, param=?, plant=?, area=?, unit=?,
+                        limit_high=?, limit_high_high=?, register=?,
+                        online=1, quality='Good', is_hardware_live=1, channel_key=?,
+                        lrv=?, urv=?, limit_low=?, board=?, pin=?, session_name=?, description=?
+                    WHERE id=?
+                    """,
+                    (
+                        tag, param, plant, area, unit,
+                        limit_h, limit_hh, register, tag.lower(),
+                        lrv, urv, limit_low, board, pin, session_name, description,
+                        existing["id"],
+                    ),
+                )
+                if tag != old_tag:
+                    conn.execute("UPDATE alarms SET tag=? WHERE tag=?", (tag, old_tag))
+                synced_ids.append(int(existing["id"]))
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO tags (
+                        tag, param, plant, area, unit, baseline_value, limit_high, limit_high_high,
+                        register, online, quality, calibration, is_hardware_live, channel_key,
+                        lrv, urv, limit_low, board, pin, session_name, description
+                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, 1, 'Good', 'Valid', 1, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        tag, param, plant, area, unit, limit_h, limit_hh,
+                        register, tag.lower(), lrv, urv, limit_low, board, pin, session_name, description,
+                    ),
+                )
+                synced_ids.append(int(cur.lastrowid))
+
+        if synced_ids:
+            placeholders = ",".join("?" for _ in synced_ids)
+            conn.execute(
+                f"""
+                UPDATE tags
+                SET is_hardware_live=0, online=0, quality='No signal', channel_key=NULL
+                WHERE is_hardware_live=1 AND id NOT IN ({placeholders})
+                """,
+                synced_ids,
+            )
+            conn.execute(
+                """
+                UPDATE alarms
+                SET state='Cleared'
+                WHERE state IN ('Active','Unacknowledged')
+                  AND tag IN (SELECT tag FROM tags WHERE is_hardware_live=0)
+                """
+            )
+        rows = conn.execute("SELECT * FROM tags WHERE is_hardware_live=1 ORDER BY board ASC, pin ASC, id ASC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def build_config_channels_payload(source: str = "cieas") -> dict[str, Any]:
+    """Build retained fact/uc/config/channels payload from active live tags."""
+    with _get_state_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM tags WHERE is_hardware_live=1 ORDER BY COALESCE(board, 1) ASC, COALESCE(pin, '') ASC, id ASC"
+        ).fetchall()
+
+    channels = []
+    for r in rows:
+        channels.append({
+            "tag": r["tag"],
+            "param": r["param"],
+            "desc": r["description"] or f"{r['param']} ({r['area']})",
+            "plant": r["plant"],
+            "session": 1,
+            "sessionName": r["session_name"] or f"{r['plant']} — {r['area']}",
+            "section": r["area"],
+            "board": int(r["board"]) if r["board"] is not None else 1,
+            "pin": r["pin"] or "A0",
+            "reg": int(r["register"]),
+            "unit": r["unit"],
+            "lrv": float(r["lrv"]) if r["lrv"] is not None else 0.0,
+            "urv": float(r["urv"]) if r["urv"] is not None else 100.0,
+            "low": float(r["limit_low"]) if r["limit_low"] is not None else None,
+            "h": float(r["limit_high"]),
+            "hh": float(r["limit_high_high"]),
+        })
+    return {
+        "source": source,
+        "updatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "channels": channels,
+    }
+
+
 def create_tag(payload: dict[str, Any]) -> dict[str, Any]:
     with _get_state_conn() as conn:
         max_reg = conn.execute("SELECT COALESCE(MAX(register), 40001) FROM tags").fetchone()[0]
         register = int(payload.get("register") or (max_reg + 2))
         limit_h = float(payload["limit_high"])
         limit_hh = float(payload.get("limit_high_high") or round(limit_h * 1.22, 1))
+        limit_low = float(payload["limit_low"]) if payload.get("limit_low") is not None else None
+        lrv = float(payload.get("lrv") if payload.get("lrv") is not None else 0.0)
+        urv = float(payload.get("urv") if payload.get("urv") is not None else round(limit_hh * 1.5, 1))
+        board = int(payload.get("board") or 1)
+        pin = (str(payload["pin"]).strip().upper() if payload.get("pin") else None)
         is_live = 1 if payload.get("is_hardware_live") else 0
         channel_key = (payload.get("channel_key") or "").strip().lower() or None
         if is_live and not channel_key:
             channel_key = payload["tag"].strip().lower()
         online = 1 if is_live else 0
         quality = "Good" if online else "No signal"
+        plant = payload["plant"].strip()
+        area = payload["area"].strip()
+        param = payload["param"].strip()
+        session_name = (payload.get("session_name") or f"{plant} — {area}").strip()
+        description = (payload.get("description") or f"{param} ({area})").strip()
         cur = conn.execute(
             """
             INSERT INTO tags (
                 tag, param, plant, area, unit, baseline_value, limit_high, limit_high_high,
-                register, online, quality, calibration, is_hardware_live, channel_key
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                register, online, quality, calibration, is_hardware_live, channel_key,
+                lrv, urv, limit_low, board, pin, session_name, description
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload["tag"].strip().upper(),
-                payload["param"].strip(),
-                payload["plant"].strip(),
-                payload["area"].strip(),
+                param,
+                plant,
+                area,
                 payload["unit"].strip(),
                 float(payload.get("baseline_value", 0.0)),
                 limit_h,
@@ -437,6 +678,13 @@ def create_tag(payload: dict[str, Any]) -> dict[str, Any]:
                 payload.get("calibration", "Valid"),
                 is_live,
                 channel_key,
+                lrv,
+                urv,
+                limit_low,
+                board,
+                pin,
+                session_name,
+                description,
             ),
         )
         row = conn.execute("SELECT * FROM tags WHERE id=?", (cur.lastrowid,)).fetchone()
@@ -453,6 +701,15 @@ def update_tag(tag_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
         old_tag = existing["tag"]
         limit_h = float(payload.get("limit_high", existing["limit_high"]))
         limit_hh = float(payload.get("limit_high_high", existing["limit_high_high"]))
+        if "limit_low" in payload:
+            limit_low = float(payload["limit_low"]) if payload["limit_low"] is not None else None
+        else:
+            limit_low = existing["limit_low"]
+        lrv = float(payload.get("lrv", existing["lrv"] if existing["lrv"] is not None else 0.0))
+        urv = float(payload.get("urv", existing["urv"] if existing["urv"] is not None else 100.0))
+        board = int(payload.get("board", existing["board"] if existing["board"] is not None else 1))
+        raw_pin = payload.get("pin", existing["pin"])
+        pin = str(raw_pin).strip().upper() if raw_pin else None
         is_live = 1 if payload.get("is_hardware_live", existing["is_hardware_live"]) else 0
         raw_ch = payload.get("channel_key", existing["channel_key"])
         channel_key = str(raw_ch).strip().lower() if raw_ch else None
@@ -463,19 +720,26 @@ def update_tag(tag_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
         online = 1 if is_live else 0
         quality = "Good" if online else "No signal"
 
+        param = str(payload.get("param", existing["param"])).strip()
+        plant = str(payload.get("plant", existing["plant"])).strip()
+        area = str(payload.get("area", existing["area"])).strip()
+        session_name = str(payload.get("session_name") or existing["session_name"] or f"{plant} — {area}").strip()
+        description = str(payload.get("description") or existing["description"] or f"{param} ({area})").strip()
+
         conn.execute(
             """
             UPDATE tags
             SET tag=?, param=?, plant=?, area=?, unit=?, baseline_value=?,
                 limit_high=?, limit_high_high=?, register=?, online=?, quality=?,
-                calibration=?, is_hardware_live=?, channel_key=?
+                calibration=?, is_hardware_live=?, channel_key=?,
+                lrv=?, urv=?, limit_low=?, board=?, pin=?, session_name=?, description=?
             WHERE id=?
             """,
             (
                 new_tag,
-                str(payload.get("param", existing["param"])).strip(),
-                str(payload.get("plant", existing["plant"])).strip(),
-                str(payload.get("area", existing["area"])).strip(),
+                param,
+                plant,
+                area,
                 str(payload.get("unit", existing["unit"])).strip(),
                 float(payload.get("baseline_value", existing["baseline_value"])),
                 limit_h,
@@ -486,6 +750,13 @@ def update_tag(tag_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
                 str(payload.get("calibration", existing["calibration"])).strip(),
                 is_live,
                 channel_key,
+                lrv,
+                urv,
+                limit_low,
+                board,
+                pin,
+                session_name,
+                description,
                 tag_id,
             ),
         )

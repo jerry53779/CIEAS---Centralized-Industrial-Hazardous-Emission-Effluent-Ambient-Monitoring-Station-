@@ -353,7 +353,7 @@ export default function App() {
           ) : activeNav === "Alarm center" ? (
             <AlarmCenterView onAlarmChanged={loadDashboard} />
           ) : activeNav === "Historian" ? (
-            <HistorianView />
+            <HistorianView liveTags={allTags.filter((t) => t.isHardwareLive)} />
           ) : activeNav === "Active tags" ? (
             <ActiveTagsView
               tags={allTags}

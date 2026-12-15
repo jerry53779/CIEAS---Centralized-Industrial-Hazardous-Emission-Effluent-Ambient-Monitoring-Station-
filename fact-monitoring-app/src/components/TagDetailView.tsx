@@ -222,9 +222,17 @@ export function TagDetailView({
             <div>
               <dt>Engineering range</dt>
               <dd>
-                0 – {(item.highHigh * 1.5).toFixed(1)} {item.unit}
+                {item.lrv ?? 0} – {item.urv ?? (item.highHigh * 1.5).toFixed(1)} {item.unit}
               </dd>
             </div>
+            {item.limitLow !== null && item.limitLow !== undefined && (
+              <div>
+                <dt>Low alarm</dt>
+                <dd className="amber-text">
+                  {item.limitLow} {item.unit}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>High alarm</dt>
               <dd className="amber-text">
@@ -237,6 +245,14 @@ export function TagDetailView({
                 {item.highHigh} {item.unit}
               </dd>
             </div>
+            {item.isHardwareLive && (
+              <div>
+                <dt>Hardware channel</dt>
+                <dd>
+                  Board {item.board ?? 1} · {item.pin || "A0"}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Scan interval</dt>
               <dd>5 seconds</dd>

@@ -23,8 +23,13 @@ interface SensorDraft {
   plant: string;
   area: string;
   unit: string;
+  lrv: string;
+  urv: string;
+  limit_low: string;
   limit_high: string;
   limit_high_high: string;
+  board: string;
+  pin: string;
   register: string;
   calibration: string;
   is_hardware_live: boolean;
@@ -38,8 +43,13 @@ const emptyDraft = (): SensorDraft => ({
   plant: "Ammonia Plant",
   area: "ETP Outlet 1",
   unit: "ppm",
+  lrv: "0",
+  urv: "100",
+  limit_low: "",
   limit_high: "25",
   limit_high_high: "30.5",
+  board: "1",
+  pin: "A0",
   register: "",
   calibration: "Valid",
   is_hardware_live: false,
@@ -53,8 +63,13 @@ const draftFromTag = (t: TagRecord): SensorDraft => ({
   plant: t.plant,
   area: t.area,
   unit: t.unit,
+  lrv: String(t.lrv ?? 0),
+  urv: String(t.urv ?? 100),
+  limit_low: t.limitLow !== null && t.limitLow !== undefined ? String(t.limitLow) : "",
   limit_high: String(t.limit),
   limit_high_high: String(t.highHigh),
+  board: String(t.board ?? 1),
+  pin: t.pin || "A0",
   register: String(t.register),
   calibration: t.calibration,
   is_hardware_live: t.isHardwareLive,
@@ -161,40 +176,45 @@ export function ConfigurationView({
     try {
       const limitHigh = Number(draft.limit_high);
       const limitHH = Number(draft.limit_high_high || (limitHigh * 1.22).toFixed(1));
-      if (Number.isNaN(limitHigh) || Number.isNaN(limitHH)) {
-        throw new Error("High and High-High limits must be valid numbers.");
+      const lrvVal = Number(draft.lrv || 0);
+      const urvVal = Number(draft.urv || 100);
+      const limitLow = draft.limit_low.trim() !== "" ? Number(draft.limit_low) : null;
+      const boardVal = Number(draft.board || 1);
+      if (
+        Number.isNaN(limitHigh) ||
+        Number.isNaN(limitHH) ||
+        Number.isNaN(lrvVal) ||
+        Number.isNaN(urvVal) ||
+        (limitLow !== null && Number.isNaN(limitLow))
+      ) {
+        throw new Error("Range and alarm limits must be valid numbers.");
       }
 
+      const payload = {
+        tag: draft.tag,
+        param: draft.param,
+        plant: draft.plant,
+        area: draft.area,
+        unit: draft.unit,
+        lrv: lrvVal,
+        urv: urvVal,
+        limit_low: limitLow,
+        limit_high: limitHigh,
+        limit_high_high: limitHH,
+        board: boardVal,
+        pin: draft.is_hardware_live ? draft.pin : null,
+        register: draft.register ? Number(draft.register) : undefined,
+        calibration: draft.calibration,
+        is_hardware_live: draft.is_hardware_live,
+        channel_key: draft.is_hardware_live ? draft.channel_key || draft.tag : null,
+      };
+
       if (draft.id === null) {
-        await api.createTag({
-          tag: draft.tag,
-          param: draft.param,
-          plant: draft.plant,
-          area: draft.area,
-          unit: draft.unit,
-          limit_high: limitHigh,
-          limit_high_high: limitHH,
-          register: draft.register ? Number(draft.register) : undefined,
-          calibration: draft.calibration,
-          is_hardware_live: draft.is_hardware_live,
-          channel_key: draft.is_hardware_live ? draft.channel_key || draft.tag : null,
-        });
-        setSensorMsg(`Added sensor ${draft.tag.toUpperCase()}`);
+        await api.createTag(payload);
+        setSensorMsg(`Added sensor ${draft.tag.toUpperCase()} & synced via MQTT`);
       } else {
-        await api.updateTag(draft.id, {
-          tag: draft.tag,
-          param: draft.param,
-          plant: draft.plant,
-          area: draft.area,
-          unit: draft.unit,
-          limit_high: limitHigh,
-          limit_high_high: limitHH,
-          register: draft.register ? Number(draft.register) : undefined,
-          calibration: draft.calibration,
-          is_hardware_live: draft.is_hardware_live,
-          channel_key: draft.is_hardware_live ? draft.channel_key || draft.tag : null,
-        });
-        setSensorMsg(`Updated ${draft.tag.toUpperCase()} limits & settings`);
+        await api.updateTag(draft.id, payload);
+        setSensorMsg(`Updated ${draft.tag.toUpperCase()} & published retained MQTT config`);
       }
       setDraft(null);
       onTagsChanged?.();
@@ -525,6 +545,45 @@ export function ConfigurationView({
                       />
                     </label>
                     <label>
+                      <span>Lower Range Value (LRV · 4 mA)</span>
+                      <div className="input-unit">
+                        <input
+                          required
+                          type="number"
+                          step="any"
+                          value={draft.lrv}
+                          onChange={(e) => setDraft({ ...draft, lrv: e.target.value })}
+                        />
+                        <b>{draft.unit || "unit"}</b>
+                      </div>
+                    </label>
+                    <label>
+                      <span>Upper Range Value (URV · 20 mA)</span>
+                      <div className="input-unit">
+                        <input
+                          required
+                          type="number"
+                          step="any"
+                          value={draft.urv}
+                          onChange={(e) => setDraft({ ...draft, urv: e.target.value })}
+                        />
+                        <b>{draft.unit || "unit"}</b>
+                      </div>
+                    </label>
+                    <label>
+                      <span>Low alarm limit (optional)</span>
+                      <div className="input-unit">
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="None"
+                          value={draft.limit_low}
+                          onChange={(e) => setDraft({ ...draft, limit_low: e.target.value })}
+                        />
+                        <b>{draft.unit || "unit"}</b>
+                      </div>
+                    </label>
+                    <label>
                       <span>High alarm limit</span>
                       <div className="input-unit">
                         <input
@@ -549,6 +608,29 @@ export function ConfigurationView({
                         />
                         <b>{draft.unit || "unit"}</b>
                       </div>
+                    </label>
+                    <label>
+                      <span>Arduino Board</span>
+                      <select
+                        value={draft.board}
+                        onChange={(e) => setDraft({ ...draft, board: e.target.value })}
+                      >
+                        <option value="1">Board 1 (UNO R4 #1 · fact/uc)</option>
+                        <option value="2">Board 2 (UNO R4 #2 · fact/uc2)</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Analog Pin (A0–A5)</span>
+                      <select
+                        value={draft.pin}
+                        onChange={(e) => setDraft({ ...draft, pin: e.target.value })}
+                      >
+                        {["A0", "A1", "A2", "A3", "A4", "A5"].map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                     <label>
                       <span>Calibration status</span>
@@ -596,15 +678,14 @@ export function ConfigurationView({
               )}
 
               <div className="master-register-wrap" style={{ marginTop: "14px", maxHeight: "410px" }}>
-                <table className="master-register-table" style={{ minWidth: "760px" }}>
+                <table className="master-register-table" style={{ minWidth: "820px" }}>
                   <thead>
                     <tr>
                       <th>TAG</th>
                       <th>PARAMETER / PLANT</th>
-                      <th>UNIT</th>
-                      <th>HIGH LIMIT</th>
-                      <th>HIGH-HIGH</th>
-                      <th>REG.</th>
+                      <th>BOARD / PIN</th>
+                      <th>RANGE (LRV–URV)</th>
+                      <th>LOW / HIGH / HH</th>
                       <th>STATUS</th>
                       <th></th>
                     </tr>
@@ -627,15 +708,22 @@ export function ConfigurationView({
                             {item.plant} · {item.area}
                           </small>
                         </td>
-                        <td>{item.unit}</td>
                         <td>
-                          <span className="threshold-h">{item.limit}</span>
+                          {item.isHardwareLive ? (
+                            <code>
+                              B{item.board ?? 1} · {item.pin || "—"}
+                            </code>
+                          ) : (
+                            <span>—</span>
+                          )}
                         </td>
                         <td>
+                          {item.lrv ?? 0} – {item.urv ?? 100} {item.unit}
+                        </td>
+                        <td>
+                          <span>{item.limitLow ?? "—"}</span> /{" "}
+                          <span className="threshold-h">{item.limit}</span> /{" "}
                           <span className="threshold-hh">{item.highHigh}</span>
-                        </td>
-                        <td>
-                          <code>{item.register}</code>
                         </td>
                         <td>
                           <span className={`connection-state ${item.online ? "online" : "offline"}`}>
