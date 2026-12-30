@@ -26,6 +26,12 @@ export interface TagRecord {
   calibration: string;
   isHardwareLive: boolean;
   channelKey?: string;
+  lat?: number | null;
+  lon?: number | null;
+  releaseHeightM?: number;
+  flueFlowM3S?: number | null;
+  chemical?: string;
+  isPlumeSource?: boolean;
 }
 
 export interface AlarmRecord {
@@ -377,4 +383,171 @@ export interface ArchivedReport {
   format: string;
   sizeBytes: number;
   createdAt: string;
+}
+
+export interface WeatherInfo {
+  source: string;
+  sourceLabel: string;
+  isLive: boolean;
+  lat: number;
+  lon: number;
+  windSpeedMs: number;
+  windDirFromDeg: number;
+  windDirFromCompass: string;
+  windDirToDeg: number;
+  windDirToCompass: string;
+  temperatureC: number;
+  humidityPct: number;
+  cloudCoverPct: number;
+  isDay: boolean;
+  stabilityClass: string;
+  observedAt: string;
+  hourly: {
+    time: string;
+    windSpeedMs: number;
+    windDirFromDeg: number;
+    temperatureC: number;
+    stabilityClass: string;
+  }[];
+}
+
+export interface ChemicalZoneDef {
+  id: "critical" | "high" | "advisory" | string;
+  shortLabel: string;
+  label: string;
+  ppm: number;
+  mgM3: number;
+  color: string;
+}
+
+export interface ChemicalInfo {
+  code: string;
+  name: string;
+  displayUnit: string;
+  reference: string;
+  defaultRateGs: number;
+  scenarios: { label: string; rateGs: number }[];
+  zones: ChemicalZoneDef[];
+}
+
+export interface MapReceptor {
+  id: number;
+  name: string;
+  kind: string;
+  lat: number;
+  lon: number;
+  notes?: string;
+}
+
+export interface MapStatePayload {
+  siteCenter: { lat: number; lon: number; name: string };
+  telemetrySource: string;
+  lastWrite: string | null;
+  weather: WeatherInfo;
+  tags: TagRecord[];
+  plumeSources: TagRecord[];
+  chemicals: ChemicalInfo[];
+  receptors: MapReceptor[];
+}
+
+export interface PlumeZoneSummary {
+  id: string;
+  label: string;
+  shortLabel: string;
+  thresholdMgM3: number;
+  thresholdPpm: number;
+  color: string;
+  maxReachM: number;
+  steadyStateReachM: number;
+  maxHalfWidthM: number;
+  areaKm2: number;
+  clippedByHorizon: boolean;
+  exceeded: boolean;
+}
+
+export interface PlumeReceptorImpact {
+  id?: number;
+  name: string;
+  kind: string;
+  lat: number;
+  lon: number;
+  distanceM: number;
+  downwindM: number;
+  concentrationMgM3: number;
+  concentrationPpm: number;
+  zone: "critical" | "high" | "advisory" | "safe" | string;
+  zoneLabel: string;
+  etaMinutes: number | null;
+}
+
+export interface PlumePrediction {
+  mode: "live" | "simulated" | string;
+  rateSource: string;
+  weatherSource: string;
+  sourceTag: string | null;
+  disclaimer: string;
+  warnings: string[];
+  inputs: {
+    originLat: number;
+    originLon: number;
+    chemical: string;
+    chemicalName: string;
+    reference: string;
+    releaseRateGs: number;
+    releaseRateKgHr: number;
+    releaseHeightM: number;
+    windSpeedMs: number;
+    windDirFromDeg: number;
+    windDirFromCompass: string;
+    windDirToDeg: number;
+    windDirToCompass: string;
+    stabilityClass: string;
+    terrain: string;
+    horizonMinutes: number | null;
+  };
+  peak: {
+    concentrationMgM3: number;
+    concentrationPpm: number;
+    distanceM: number;
+  };
+  zones: PlumeZoneSummary[];
+  geojson: {
+    type: "FeatureCollection";
+    features: {
+      type: "Feature";
+      properties: {
+        zoneId: string;
+        label: string;
+        shortLabel: string;
+        thresholdMgM3: number;
+        thresholdPpm: number;
+        color: string;
+        fillOpacity: number;
+        maxReachM: number;
+        areaKm2: number;
+      };
+      geometry: {
+        type: "Polygon";
+        coordinates: number[][][];
+      };
+    }[];
+  };
+  windArrow: number[][];
+  receptors: PlumeReceptorImpact[];
+}
+
+export type AuthRole = "admin" | "senior" | "safety";
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  fullName: string;
+  role: AuthRole;
+  roleLabel: string;
+  plantScope: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+  authSource: string;
 }

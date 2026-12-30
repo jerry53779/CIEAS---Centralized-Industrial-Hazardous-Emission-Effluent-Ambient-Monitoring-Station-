@@ -1,24 +1,46 @@
 import type {
   AlarmRecord,
   ArchivedReport,
+  AuthRole,
+  AuthUser,
   DashboardPayload,
   HistorianRow,
+  MapReceptor,
+  MapStatePayload,
+  PlumePrediction,
   ReportData,
   ReportPeriod,
   SystemConfig,
   TagRecord,
   TagTrendResponse,
   UserProfile,
+  WeatherInfo,
 } from "@/types";
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  unauthorizedHandler = fn;
+}
+
+async function request<T>(url: string, init?: RequestInit, suppress401 = false): Promise<T> {
   const res = await fetch(url, {
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });
+  if (res.status === 401 && !suppress401 && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    let message = text || `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.detail) message = String(parsed.detail);
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message);
   }
   return res.json() as Promise<T>;
 }
@@ -133,4 +155,66 @@ export const api = {
     method: "POST",
     body: JSON.stringify(payload),
   }),
+  getMapState: (refreshWeather = false) =>
+    request<MapStatePayload>(`/api/map/state?refresh_weather=${refreshWeather ? "true" : "false"}`),
+  getWeather: (refresh = false) =>
+    request<WeatherInfo>(`/api/weather/current?refresh=${refresh ? "true" : "false"}`),
+  predictPlume: (payload: {
+    mode: "live" | "simulated";
+    tag?: string | null;
+    originLat?: number | null;
+    originLon?: number | null;
+    chemical?: string;
+    releaseRateGs?: number;
+    releaseHeightM?: number;
+    windSpeedMs?: number;
+    windDirFromDeg?: number;
+    stabilityClass?: string;
+    terrain?: "urban" | "rural";
+    horizonMinutes?: number | null;
+    useStackFlow?: boolean;
+  }) => request<PlumePrediction>("/api/map/predict", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  createReceptor: (payload: { name: string; kind: string; lat: number; lon: number; notes?: string }) =>
+    request<{ receptor: MapReceptor }>("/api/map/receptors", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteReceptor: (id: number) =>
+    request<{ ok: boolean }>(`/api/map/receptors/${id}`, { method: "DELETE" }),
+  authMe: () => request<{ user: AuthUser }>("/api/auth/me", undefined, true),
+  login: (username: string, password: string) =>
+    request<{ ok: boolean; user: AuthUser }>(
+      "/api/auth/login",
+      { method: "POST", body: JSON.stringify({ username, password }) },
+      true
+    ),
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }, true),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; user: AuthUser }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  listUsers: () => request<{ users: AuthUser[]; plants: string[] }>("/api/users"),
+  createUser: (payload: {
+    username: string;
+    password: string;
+    fullName: string;
+    role: AuthRole;
+    plantScope: string;
+  }) => request<{ user: AuthUser }>("/api/users", { method: "POST", body: JSON.stringify(payload) }),
+  updateUser: (
+    id: number,
+    payload: {
+      fullName?: string;
+      role?: AuthRole;
+      plantScope?: string;
+      isActive?: boolean;
+      newPassword?: string;
+    }
+  ) => request<{ user: AuthUser }>(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteUser: (id: number) =>
+    request<{ ok: boolean }>(`/api/users/${id}`, { method: "DELETE" }),
 };

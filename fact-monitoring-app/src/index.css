@@ -387,3 +387,111 @@ body{background:#f2f7fa;color:var(--text)}
   .rpt-charts-grid { grid-template-columns: 1fr !important; }
   .rpt-letterhead, .rpt-title-box, .rpt-meta-grid, .rpt-status-pill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ---------------------------------------------------------------
+   Deterministic Dispersion & Affected-Area Plume Map View
+   --------------------------------------------------------------- */
+.plume-view { display: flex; flex-direction: column; gap: 10px; }
+.plume-topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 14px; }
+.plume-mode-group, .plume-top-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plume-mode-badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 8px; border-radius: 2px; }
+.plume-mode-badge.live { background: #e5f5ec; color: #1f7a4f; border: 1px solid #a8dfc2; }
+.plume-mode-badge.sim { background: #fff2df; color: #9a580a; border: 1px solid #efd09c; }
+.plume-wx-meta { font-size: 12px; color: #48606d; }
+.plume-wx-meta strong { color: #1a2831; }
+.plume-disclaimer { padding: 8px 12px; background: #f7fafc; border: 1px solid #d5e3e9; border-left: 3px solid #0a8fd1; border-radius: 2px; font-size: 11.5px; color: #3c525f; }
+.plume-error { padding: 8px 12px; background: #fdeceb; border: 1px solid #f2c0bc; border-radius: 2px; color: #b33128; font-size: 12px; }
+.plume-warnings { padding: 8px 12px; background: #fff7e6; border: 1px solid #efd6aa; border-radius: 2px; font-size: 11.5px; color: #8c5109; display: flex; flex-direction: column; gap: 3px; }
+
+.plume-workspace { display: grid; grid-template-columns: 318px minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.plume-controls { display: flex; flex-direction: column; }
+.plume-calc-state { font-size: 11px; font-weight: 600; color: #1f7a4f; }
+.plume-form { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.plume-form label > span { display: block; font-size: 11.5px; color: #4f6470; margin-bottom: 4px; }
+.plume-form input[type="number"], .plume-form input[type="text"], .plume-form input:not([type]), .plume-form select { width: 100%; height: 31px; padding: 0 8px; border: 1px solid #d0dce3; border-radius: 3px; background: #f8fbfc; color: #1f2d36; font-size: 12px; outline: none; }
+.plume-form input[type="range"] { width: 100%; accent-color: #0a8fd1; }
+.plume-inline-actions { display: flex; gap: 6px; }
+.plume-btn-active { border-color: #0a8fd1 !important; background: #e8f3fa !important; color: #0a6fa3 !important; font-weight: 600; }
+.plume-presets { display: flex; flex-direction: column; gap: 4px; }
+.plume-presets button { text-align: left; padding: 5px 8px; border: 1px solid #d5e3e9; background: #f8fbfc; color: #314854; font-size: 11.5px; border-radius: 2px; cursor: pointer; }
+.plume-presets button.active { border-color: #0a8fd1; background: #e8f3fa; color: #0a6fa3; font-weight: 600; }
+.plume-check { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: #2d4451; cursor: pointer; }
+.plume-check input { margin: 0; }
+.plume-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.plume-divider { height: 1px; background: #e1e7eb; margin: 2px 0; }
+.plume-horizon-tabs { width: 100%; }
+.plume-horizon-tabs button { flex: 1; padding: 5px 4px !important; }
+.plume-add-rec { display: flex; flex-direction: column; gap: 7px; }
+.plume-rec-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #4f6470; }
+.plume-rec-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #f7fafc; border: 1px solid #d5e3e9; border-radius: 2px; }
+.plume-rec-form small { font-size: 10.5px; color: #5f6e78; }
+
+.plume-map-card { display: flex; flex-direction: column; min-height: 580px; overflow: hidden; }
+.plume-leaflet-map { flex: 1; min-height: 540px; width: 100%; z-index: 1; }
+.plume-map-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 8px 14px; background: #f7f9fa; border-top: 1px solid #e1e7eb; font-size: 11.5px; color: #415662; }
+.plume-map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.plume-map-legend i { display: inline-block; width: 12px; height: 9px; border-radius: 1px; opacity: 0.85; }
+.plume-map-legend i.leg-dot { width: 8px; height: 8px; border-radius: 50%; opacity: 1; }
+.plume-leg-right { margin-left: auto; font-weight: 600; color: #163242; }
+
+.plume-pin-wrap, .plume-ring-label, .plume-rec-wrap { background: transparent !important; border: 0 !important; }
+.plume-pin { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; background: #fff; border: 1.5px solid #0a8fd1; border-radius: 2px; font: 600 10.5px "IBM Plex Mono", monospace; color: #1a2831; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.18) !important; }
+.plume-pin.selected { background: #0e2a3a; color: #fff; }
+.plume-pin span { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.plume-ring-label span { font: 600 9.5px "IBM Plex Mono", monospace; color: #46606e; background: rgba(255,255,255,0.78); padding: 0 3px; border-radius: 2px; }
+.plume-rec { width: 12px; height: 12px; border: 2px solid #fff; border-radius: 2px; transform: rotate(45deg); box-shadow: 0 1px 3px rgba(0,0,0,0.28) !important; }
+
+.plume-kpis { margin-bottom: 0 !important; }
+.plume-tables-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.plume-zone-tag { display: inline-flex; align-items: center; gap: 6px; }
+.plume-zone-tag i { width: 9px; height: 9px; border-radius: 1px; display: inline-block; }
+.plume-zone-badge { display: inline-block; padding: 2px 6px; border: 1px solid; border-radius: 2px; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+
+@media (max-width: 1120px) {
+  .plume-workspace { grid-template-columns: 1fr; }
+  .plume-tables-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------------------------------------------------------------
+   Authentication (Login), User Management & Role Badges
+   --------------------------------------------------------------- */
+.login-shell { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #eef2f5; border-top: 3px solid #0a8fd1; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+.login-card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #d5dde3; border-radius: 4px; padding: 26px 28px; box-shadow: 0 6px 22px rgba(20, 48, 64, 0.06); }
+.login-brand { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #e1e7eb; margin-bottom: 18px; }
+.login-brand img { width: 92px; height: 42px; object-fit: cover; border-radius: 3px; }
+.login-brand strong { display: block; font-size: 14px; color: #163242; }
+.login-brand small { display: block; font-size: 11px; color: #6b7a84; margin-top: 2px; }
+.login-head h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; color: #1a2831; }
+.login-head p { margin: 0 0 16px; font-size: 12.5px; color: #5f6e78; }
+.login-form { display: flex; flex-direction: column; gap: 12px; }
+.login-form label > span { display: block; font-size: 12px; font-weight: 500; color: #3e4f5a; margin-bottom: 5px; }
+.login-form input { width: 100%; height: 36px; padding: 0 11px; border: 1px solid #cbd7df; border-radius: 3px; background: #f8fbfc; color: #1a2831; font-size: 13px; outline: none; }
+.login-form input:focus { border-color: #0a8fd1; background: #fff; }
+.login-error { padding: 8px 10px; background: #fdeceb; border: 1px solid #f2c0bc; border-radius: 3px; color: #b33128; font-size: 12px; }
+.login-submit { height: 38px; border: 1px solid #0a8fd1; background: #0a8fd1; color: #fff; font-size: 13px; font-weight: 600; border-radius: 3px; cursor: pointer; margin-top: 4px; }
+.login-submit:hover { background: #087cb6; }
+.login-submit:disabled { opacity: 0.65; cursor: wait; }
+.login-roles-info { margin-top: 18px; padding: 11px 12px; background: #f7fafc; border: 1px solid #dce5ea; border-radius: 3px; }
+.login-roles-info header { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #163242; margin-bottom: 6px; }
+.login-roles-info > div { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: #4f6470; }
+.login-footer { margin-top: 14px; font-size: 10.5px; color: #7a8a94; text-align: center; }
+
+.auth-warn-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; margin-bottom: 12px; background: #fff7e6; border: 1px solid #efd6aa; border-left: 3px solid #c9822a; border-radius: 3px; font-size: 12px; color: #7c4707; }
+
+.role-badge { display: inline-block; padding: 2px 7px; border-radius: 2px; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.role-admin { background: #e8f3fa; color: #0a6fa3; border: 1px solid #b5dcf0; }
+.role-senior { background: #e5f5ec; color: #1f7a4f; border: 1px solid #a8dfc2; }
+.role-safety { background: #fff2df; color: #9a580a; border: 1px solid #efd09c; }
+
+.users-view { display: flex; flex-direction: column; gap: 12px; }
+.users-source-chip { font-size: 11px; font-weight: 600; color: #1f7a4f; background: #e5f5ec; padding: 3px 8px; border-radius: 2px; }
+.users-create-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; padding: 14px 16px; align-items: end; }
+.users-create-form label > span { display: block; font-size: 11.5px; color: #4f6470; margin-bottom: 4px; }
+.users-create-form input, .users-create-form select { width: 100%; height: 32px; padding: 0 9px; border: 1px solid #d0dce3; border-radius: 3px; background: #f8fbfc; color: #1f2d36; font-size: 12px; outline: none; }
+.users-submit-wrap button { width: 100%; height: 32px; }
+.users-row-actions { display: flex; align-items: center; gap: 6px; }
+.users-del-btn { color: #b33128 !important; border-color: #ebc2be !important; }
+
+@media (max-width: 1120px) {
+  .users-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

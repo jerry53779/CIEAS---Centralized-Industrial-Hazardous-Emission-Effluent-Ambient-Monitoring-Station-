@@ -1,42 +1,84 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "@/api";
 import { Icon } from "@/components/Icon";
-import type { UserProfile } from "@/types";
+import type { AuthUser, UserProfile } from "@/types";
 
 export function UserProfileView({
-  onProfileUpdated,
+  authUser,
+  onUserUpdated,
+  onSignOut,
 }: {
+  authUser: AuthUser;
+  onUserUpdated?: (user: AuthUser) => void;
+  onSignOut?: () => void;
   onProfileUpdated?: (profile: UserProfile) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    api.getProfile().then(setProfile).catch(() => {});
-  }, []);
+  const initials = authUser.fullName
+    .split(" ")
+    .map((p) => p.charAt(0))
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
-  if (!profile) {
-    return (
-      <div className="panel" style={{ padding: "24px" }}>
-        Loading operator profile...
-      </div>
-    );
-  }
+  const permissions =
+    authUser.role === "admin"
+      ? [
+          ["Plant overview & live trends", "All plants"],
+          ["Alarm center & acknowledge", "All plants"],
+          ["Plume map & muster receptors", "Full control"],
+          ["Historian & formal reports", "All plants"],
+          ["Tag register (add / edit / delete)", "Full control"],
+          ["System config & user management", "Administrator"],
+        ]
+      : authUser.role === "safety"
+      ? [
+          ["Plant overview & live trends", "All plants (read)"],
+          ["Alarm center & acknowledge", "All plants"],
+          ["Plume map & muster receptors", "Full control"],
+          ["Historian & formal reports", "All plants"],
+          ["Tag register", "Read only"],
+          ["System config & user management", "Restricted"],
+        ]
+      : [
+          ["Plant overview & live trends", authUser.plantScope],
+          ["Alarm center & acknowledge", authUser.plantScope],
+          ["Plume map & predictions", `${authUser.plantScope} sources`],
+          ["Historian & formal reports", authUser.plantScope],
+          ["Tag limits & calibration", `${authUser.plantScope} only`],
+          ["System config & user management", "Restricted"],
+        ];
 
-  const update = (key: keyof UserProfile, value: string) =>
-    setProfile((current) => (current ? { ...current, [key]: value } : current));
-
-  const save = async () => {
-    const updated = await api.saveProfile(profile);
-    setProfile(updated);
-    onProfileUpdated?.(updated);
-    setEditing(false);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2200);
+  const handlePasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    if (newPassword.length < 6) {
+      setMsg({ kind: "err", text: "New password must be at least 6 characters." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMsg({ kind: "err", text: "New password and confirmation do not match." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMsg({ kind: "ok", text: "Password updated in Supabase." });
+      onUserUpdated?.(res.user);
+    } catch (err) {
+      setMsg({ kind: "err", text: err instanceof Error ? err.message : "Password change failed" });
+    } finally {
+      setBusy(false);
+    }
   };
-
-  const initials = `${profile.firstName.charAt(0)}${profile.lastName.charAt(0)}`.toUpperCase();
 
   return (
     <div className="profile-view">
@@ -46,31 +88,23 @@ export function UserProfileView({
           <span />
         </div>
         <div className="profile-heading">
-          <span>OPERATOR PROFILE</span>
-          <h2>
-            {profile.firstName} {profile.lastName}
-          </h2>
+          <span>AUTHENTICATED USER</span>
+          <h2>{authUser.fullName}</h2>
           <p>
-            {profile.role} · {profile.department}
+            <span className={`role-badge role-${authUser.role}`}>{authUser.roleLabel}</span>
+            {" · "}Scope: <strong>{authUser.plantScope}</strong>
           </p>
           <div>
             <span className="profile-status">
-              <i /> On duty
+              <i /> Active session
             </span>
-            <span>Employee ID: {profile.employeeId}</span>
+            <span>Username: {authUser.username}</span>
+            <span>Auth store: {authUser.authSource.toUpperCase()}</span>
           </div>
         </div>
         <div className="profile-hero-actions">
-          {saved && (
-            <span className="profile-saved">
-              <Icon name="check" size={13} /> Changes saved
-            </span>
-          )}
-          <button
-            className={editing ? "secondary" : ""}
-            onClick={() => setEditing(!editing)}
-          >
-            {editing ? "Cancel editing" : "Edit profile"}
+          <button className="secondary" onClick={onSignOut}>
+            Sign out
           </button>
         </div>
       </section>
@@ -80,146 +114,67 @@ export function UserProfileView({
           <article className="panel profile-card">
             <div className="profile-card-head">
               <div>
-                <span>PERSONAL INFORMATION</span>
-                <h2>Contact and identity</h2>
+                <h2>Account &amp; Password</h2>
               </div>
-              {editing && <b>EDITING</b>}
+              {authUser.mustChangePassword && <b style={{ background: "#fff2df", color: "#9a580a" }}>CHANGE RECOMMENDED</b>}
             </div>
-            <div className="profile-form">
+            <form className="profile-form" onSubmit={handlePasswordSubmit}>
               <label>
-                <span>First name</span>
+                <span>Current password</span>
                 <input
-                  disabled={!editing}
-                  value={profile.firstName}
-                  onChange={(e) => update("firstName", e.target.value)}
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
                 />
               </label>
               <label>
-                <span>Last name</span>
+                <span>Username</span>
+                <input disabled value={authUser.username} />
+              </label>
+              <label>
+                <span>New password (min 6 chars)</span>
                 <input
-                  disabled={!editing}
-                  value={profile.lastName}
-                  onChange={(e) => update("lastName", e.target.value)}
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
                 />
               </label>
               <label>
-                <span>Official email</span>
+                <span>Confirm new password</span>
                 <input
-                  disabled={!editing}
-                  value={profile.email}
-                  onChange={(e) => update("email", e.target.value)}
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
                 />
               </label>
-              <label>
-                <span>Mobile number</span>
-                <input
-                  disabled={!editing}
-                  value={profile.phone}
-                  onChange={(e) => update("phone", e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Employee ID</span>
-                <input disabled value={profile.employeeId} />
-                <small>Managed by system administrator</small>
-              </label>
-              <label>
-                <span>Department</span>
-                <input
-                  disabled={!editing}
-                  value={profile.department}
-                  onChange={(e) => update("department", e.target.value)}
-                />
-              </label>
-            </div>
-          </article>
-
-          <article className="panel profile-card">
-            <div className="profile-card-head">
-              <div>
-                <span>WORK PREFERENCES</span>
-                <h2>Role and operating shift</h2>
-              </div>
-            </div>
-            <div className="profile-form">
-              <label>
-                <span>System role</span>
-                <select
-                  disabled={!editing}
-                  value={profile.role}
-                  onChange={(e) => update("role", e.target.value)}
-                >
-                  <option>Shift Supervisor</option>
-                  <option>Control Room Operator</option>
-                  <option>Environmental Engineer</option>
-                </select>
-              </label>
-              <label>
-                <span>Assigned shift</span>
-                <select
-                  disabled={!editing}
-                  value={profile.shift}
-                  onChange={(e) => update("shift", e.target.value)}
-                >
-                  <option>Shift A · 06:00–14:00</option>
-                  <option>Shift B · 14:00–22:00</option>
-                  <option>Shift C · 22:00–06:00</option>
-                </select>
-              </label>
-              <label>
-                <span>Display language</span>
-                <select
-                  disabled={!editing}
-                  value={profile.language}
-                  onChange={(e) => update("language", e.target.value)}
-                >
-                  <option>English</option>
-                  <option>Malayalam</option>
-                  <option>Hindi</option>
-                </select>
-              </label>
-              <label>
-                <span>Time zone</span>
-                <select
-                  disabled={!editing}
-                  value={profile.timezone}
-                  onChange={(e) => update("timezone", e.target.value)}
-                >
-                  <option>Asia/Kolkata · IST</option>
-                </select>
-              </label>
-            </div>
-          </article>
-
-          {editing && (
-            <div className="profile-edit-bar">
-              <span>Review your changes before saving.</span>
-              <div>
-                <button onClick={() => setEditing(false)}>Cancel</button>
-                <button className="primary" onClick={save}>
-                  Save profile
+              <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 12 }}>
+                <button className="report-button" type="submit" disabled={busy}>
+                  {busy ? "Updating…" : "Update password"}
                 </button>
+                {msg && (
+                  <span style={{ fontSize: 12, color: msg.kind === "ok" ? "#1f7a4f" : "#b33128" }}>
+                    {msg.text}
+                  </span>
+                )}
               </div>
-            </div>
-          )}
+            </form>
+          </article>
         </section>
 
         <aside className="profile-side">
           <article className="panel access-card">
             <div className="profile-card-head">
               <div>
-                <span>ACCESS CONTROL</span>
-                <h2>Permissions</h2>
+                <h2>Role permissions</h2>
               </div>
             </div>
             <div className="permission-list">
-              {[
-                ["Plant overview", "View"],
-                ["Live process trends", "View & export"],
-                ["Alarm center", "View & acknowledge"],
-                ["Tag register", "View & edit"],
-                ["System configuration", "View only"],
-              ].map(([name, level]) => (
+              {permissions.map(([name, level]) => (
                 <div key={name}>
                   <span>
                     <i />
@@ -229,43 +184,15 @@ export function UserProfileView({
                 </div>
               ))}
             </div>
-            <button className="request-access">Request access change</button>
-          </article>
-
-          <article className="panel security-card">
-            <div className="profile-card-head">
-              <div>
-                <span>ACCOUNT SECURITY</span>
-                <h2>Sign-in protection</h2>
-              </div>
-            </div>
-            <div className="security-item">
-              <span className="security-icon">
-                <Icon name="check" size={16} />
-              </span>
-              <div>
-                <strong>Password</strong>
-                <small>Last changed 42 days ago</small>
-              </div>
-              <button>Change</button>
-            </div>
-            <div className="security-item">
-              <span className="security-icon">
-                <Icon name="radio" size={16} />
-              </span>
-              <div>
-                <strong>Two-factor authentication</strong>
-                <small>Enabled · Authenticator app</small>
-              </div>
-              <button>Manage</button>
-            </div>
           </article>
 
           <article className="panel session-card">
             <div>
-              <span>ACTIVE SESSION</span>
-              <strong>Control room workstation 04</strong>
-              <small>Udyogamandal LAN · Signed in at 05:52</small>
+              <span>SECURITY</span>
+              <strong>HTTP-only session cookie</strong>
+              <small>
+                <Icon name="shield" size={11} /> SHA-256 hashed token in {authUser.authSource.toUpperCase()}
+              </small>
             </div>
             <i />
           </article>

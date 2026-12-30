@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "@/api";
+import { api, setUnauthorizedHandler } from "@/api";
 import { ActiveTagsView } from "@/components/ActiveTagsView";
 import { AlarmCenterView } from "@/components/AlarmCenterView";
 import { ConfigurationView } from "@/components/ConfigurationView";
 import { HistorianView } from "@/components/HistorianView";
 import { Icon, type IconName } from "@/components/Icon";
 import { LiveTrendView } from "@/components/LiveTrendView";
+import { LoginView } from "@/components/LoginView";
+import { PlumeMapView } from "@/components/PlumeMapView";
 import { ReportsView } from "@/components/ReportsView";
 import { TagDetailView } from "@/components/TagDetailView";
 import { TagRegisterView } from "@/components/TagRegisterView";
+import { UserManagementView } from "@/components/UserManagementView";
 import { UserProfileView } from "@/components/UserProfileView";
 import type {
+  AuthUser,
   DashboardPayload,
   SystemConfig,
   TagRecord,
@@ -21,12 +25,15 @@ import type {
 const navItems: { label: string; icon: IconName }[] = [
   { label: "Overview", icon: "grid" },
   { label: "Live trends", icon: "trend" },
+  { label: "Plume map", icon: "map" },
   { label: "Alarm center", icon: "bell" },
   { label: "Historian", icon: "database" },
   { label: "Reports", icon: "file" },
 ];
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [activeNav, setActiveNav] = useState("Overview");
   const [plant, setPlant] = useState("All facilities");
   const [query, setQuery] = useState("");
@@ -38,37 +45,57 @@ export default function App() {
   const [clock, setClock] = useState(new Date());
   const [expanded, setExpanded] = useState(false);
   const [detailTagName, setDetailTagName] = useState<string>("AT2608");
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [, setProfile] = useState<UserProfile | null>(null);
   const [sysConfig, setSysConfig] = useState<SystemConfig | null>(null);
   const [configEditTag, setConfigEditTag] = useState<TagRecord | null>(null);
 
   const pollMs = Math.max(1, sysConfig?.scanInterval ?? 5) * 1000;
 
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthUser(null);
+      setDashboard(null);
+    });
+    api
+      .authMe()
+      .then((res) => {
+        setAuthUser(res.user);
+        if (res.user.role === "senior") setPlant(res.user.plantScope);
+      })
+      .catch(() => setAuthUser(null))
+      .finally(() => setAuthChecking(false));
+    const clockTimer = window.setInterval(() => setClock(new Date()), 1000);
+    return () => {
+      setUnauthorizedHandler(null);
+      window.clearInterval(clockTimer);
+    };
+  }, []);
+
   const loadDashboard = useCallback(() => {
+    if (!authUser) return;
     api
       .getDashboard()
       .then(setDashboard)
       .catch(() => {});
-  }, []);
+  }, [authUser]);
 
   useEffect(() => {
+    if (!authUser) return;
     loadDashboard();
     api.getProfile().then(setProfile).catch(() => {});
     api.getConfig().then(setSysConfig).catch(() => {});
-    const clockTimer = window.setInterval(() => setClock(new Date()), 1000);
-    return () => {
-      window.clearInterval(clockTimer);
-    };
-  }, [loadDashboard]);
+  }, [authUser, loadDashboard]);
 
   useEffect(() => {
+    if (!authUser) return;
     const dashTimer = window.setInterval(loadDashboard, pollMs);
     return () => {
       window.clearInterval(dashTimer);
     };
-  }, [loadDashboard, pollMs]);
+  }, [authUser, loadDashboard, pollMs]);
 
   useEffect(() => {
+    if (!authUser) return;
     let active = true;
     const loadTrend = () => {
       api
@@ -84,7 +111,18 @@ export default function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [selectedTagName, overviewRange, pollMs]);
+  }, [authUser, selectedTagName, overviewRange, pollMs]);
+
+  const handleSignOut = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    }
+    setAuthUser(null);
+    setDashboard(null);
+    setActiveNav("Overview");
+  };
 
   const criticalSensors = dashboard?.criticalSensors ?? [];
   const allTags = dashboard?.tags ?? [];
@@ -129,6 +167,8 @@ export default function App() {
       setActiveNav("Reports");
     } else if (activeNav === "Reports") {
       window.print();
+    } else if (activeNav === "Plume map") {
+      setActiveNav("Reports");
     } else if (activeNav === "Tag detail") {
       if (selectedDetailTag) setSelectedTagName(selectedDetailTag.tag);
       setActiveNav("Live trends");
@@ -157,6 +197,8 @@ export default function App() {
       ? "Process historian"
       : activeNav === "Reports"
       ? "Formal compliance reports"
+      : activeNav === "Plume map"
+      ? "Affected-area dispersion map"
       : activeNav === "Active tags"
       ? "Active tags"
       : activeNav === "Tag detail"
@@ -165,6 +207,8 @@ export default function App() {
       ? "Master tag register"
       : activeNav === "Configuration"
       ? "System configuration"
+      : activeNav === "Users"
+      ? "User management"
       : activeNav === "User profile"
       ? "User profile"
       : "Plant overview";
@@ -178,6 +222,8 @@ export default function App() {
       ? "Inspect and export archived multi-channel telemetry stored in Supabase & local historian."
       : activeNav === "Reports"
       ? "Deterministic daily, weekly, and monthly environmental compliance reports with DOCX, PDF, and print export."
+      : activeNav === "Plume map"
+      ? "Deterministic Gaussian plume screening model using live Open-Meteo wind (zero API keys) or drill overrides."
       : activeNav === "Active tags"
       ? "Review connectivity, latest readings, and data freshness for every configured instrument."
       : activeNav === "Tag detail" && selectedDetailTag
@@ -186,14 +232,47 @@ export default function App() {
       ? "Audit channel mapping, engineering ranges, alarm limits, and calibration status."
       : activeNav === "Configuration"
       ? "Manage acquisition, communications, storage, and alarm dispatch settings."
+      : activeNav === "Users"
+      ? "Manage Supabase-backed accounts, plant senior assignments, and Safety Department access."
       : activeNav === "User profile"
-      ? "Manage operator identity, work preferences, permissions, and account security."
+      ? "Manage your station account, password, and view active role permissions."
       : "Unified environmental and process monitoring across all production units.";
 
   const kpis = dashboard?.kpis;
-  const operatorInitials = profile
-    ? `${profile.firstName.charAt(0)}${profile.lastName.charAt(0)}`.toUpperCase()
-    : "AK";
+  const operatorInitials = authUser
+    ? authUser.fullName
+        .split(" ")
+        .map((p) => p.charAt(0))
+        .join("")
+        .slice(0, 2)
+        .toUpperCase()
+    : "UC";
+
+  if (authChecking) {
+    return (
+      <div className="login-shell">
+        <div className="login-card" style={{ textAlign: "center", padding: 36 }}>
+          <p style={{ color: "#5f6e78", margin: 0 }}>Checking station session…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <LoginView
+        onLoggedIn={(user) => {
+          setAuthUser(user);
+          setPlant(user.role === "senior" ? user.plantScope : "All facilities");
+          setActiveNav("Overview");
+        }}
+      />
+    );
+  }
+
+  const isAdmin = authUser.role === "admin";
+  const canManageReceptors = authUser.role === "admin" || authUser.role === "safety";
+  const lockedPlant = authUser.role === "senior" ? authUser.plantScope : null;
 
   return (
     <div className="app-shell">
@@ -238,16 +317,27 @@ export default function App() {
             <Icon name="layers" />
             <span>Tag register</span>
           </button>
-          <button
-            onClick={() => {
-              setConfigEditTag(null);
-              setActiveNav("Configuration");
-            }}
-            className={activeNav === "Configuration" ? "active" : ""}
-          >
-            <Icon name="settings" />
-            <span>Configuration</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                onClick={() => {
+                  setConfigEditTag(null);
+                  setActiveNav("Configuration");
+                }}
+                className={activeNav === "Configuration" ? "active" : ""}
+              >
+                <Icon name="settings" />
+                <span>Configuration</span>
+              </button>
+              <button
+                onClick={() => setActiveNav("Users")}
+                className={activeNav === "Users" ? "active" : ""}
+              >
+                <Icon name="users" />
+                <span>Users</span>
+              </button>
+            </>
+          )}
         </nav>
 
         <div className="sidebar-bottom">
@@ -266,8 +356,8 @@ export default function App() {
           >
             <div className="avatar">{operatorInitials}</div>
             <div>
-              <strong>{profile ? `${profile.firstName} ${profile.lastName}` : "Arun Kumar"}</strong>
-              <small>{profile?.role ?? "Shift supervisor"}</small>
+              <strong>{authUser.fullName}</strong>
+              <small>{authUser.roleLabel}</small>
             </div>
             <Icon name="chevron" size={14} />
           </button>
@@ -316,6 +406,16 @@ export default function App() {
         </header>
 
         <div className="content">
+          {authUser.mustChangePassword && activeNav !== "User profile" && (
+            <div className="auth-warn-banner">
+              <span>
+                You are using an initial default password. Please change it in <strong>User profile</strong> to secure this account.
+              </span>
+              <button className="export-button" onClick={() => setActiveNav("User profile")}>
+                Change password
+              </button>
+            </div>
+          )}
           <section className="page-heading">
             <div>
               <h1>{pageTitle}</h1>
@@ -341,6 +441,8 @@ export default function App() {
                   ? "Export CSV"
                   : activeNav === "Reports"
                   ? "Print report"
+                  : activeNav === "Plume map"
+                  ? "Open reports"
                   : activeNav === "Active tags"
                   ? "Export tag status"
                   : activeNav === "Tag detail"
@@ -367,7 +469,11 @@ export default function App() {
           ) : activeNav === "Historian" ? (
             <HistorianView liveTags={allTags.filter((t) => t.isHardwareLive)} />
           ) : activeNav === "Reports" ? (
-            <ReportsView globalPlant={plant} />
+            <ReportsView globalPlant={plant} lockedPlant={lockedPlant} />
+          ) : activeNav === "Plume map" ? (
+            <PlumeMapView canManageReceptors={canManageReceptors} />
+          ) : activeNav === "Users" && isAdmin ? (
+            <UserManagementView currentUser={authUser} />
           ) : activeNav === "Active tags" ? (
             <ActiveTagsView
               tags={allTags}
@@ -395,7 +501,7 @@ export default function App() {
               }}
               onTagCreated={loadDashboard}
             />
-          ) : activeNav === "Configuration" ? (
+          ) : activeNav === "Configuration" && isAdmin ? (
             <ConfigurationView
               tags={allTags}
               initialTagToEdit={configEditTag}
@@ -403,7 +509,12 @@ export default function App() {
               onConfigSaved={setSysConfig}
             />
           ) : activeNav === "User profile" ? (
-            <UserProfileView onProfileUpdated={setProfile} />
+            <UserProfileView
+              authUser={authUser}
+              onUserUpdated={setAuthUser}
+              onSignOut={handleSignOut}
+              onProfileUpdated={setProfile}
+            />
           ) : (
             <>
               <section className="kpi-grid">

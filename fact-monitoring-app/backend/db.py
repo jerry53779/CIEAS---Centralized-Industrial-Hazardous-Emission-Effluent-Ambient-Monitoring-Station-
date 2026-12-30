@@ -115,6 +115,31 @@ HARDWARE_DEFAULTS = {
     "HC901G": {"board": 1, "pin": "A3", "lrv": 0.0, "urv": 100.0, "session_name": "Ammonia — H201 Floor 1", "description": "HYDROCARBON DETECTOR (UNO R4 · A3)"},
 }
 
+# Approximate FACT Udyogamandal site center (editable per tag in Configuration/Map)
+SITE_CENTER_LAT = 10.0769
+SITE_CENTER_LON = 76.2994
+
+TAG_MAP_DEFAULTS: dict[str, dict[str, Any]] = {
+    "HC901G": {"lat": 10.0774, "lon": 76.2988, "release_height_m": 4.0, "flue_flow_m3_s": None, "chemical": "HC_CH4", "is_plume_source": 1},
+    "HC903G": {"lat": 10.0776, "lon": 76.2991, "release_height_m": 4.0, "flue_flow_m3_s": None, "chemical": "HC_CH4", "is_plume_source": 1},
+    "AT2126": {"lat": 10.0758, "lon": 76.3005, "release_height_m": 45.0, "flue_flow_m3_s": 55.0, "chemical": "SO2", "is_plume_source": 1},
+    "AT207": {"lat": 10.0781, "lon": 76.2982, "release_height_m": 38.0, "flue_flow_m3_s": 32.0, "chemical": "SO2", "is_plume_source": 1},
+    "AT208": {"lat": 10.0782, "lon": 76.2985, "release_height_m": 38.0, "flue_flow_m3_s": 32.0, "chemical": "NOx", "is_plume_source": 1},
+    "AT1002": {"lat": 10.0766, "lon": 76.2979, "release_height_m": 3.0, "flue_flow_m3_s": None, "chemical": "NH3", "is_plume_source": 1},
+    "AT1001": {"lat": 10.0769, "lon": 76.2984, "release_height_m": 3.0, "flue_flow_m3_s": None, "chemical": "NH3", "is_plume_source": 1},
+    "AT2608": {"lat": 10.0753, "lon": 76.2972, "release_height_m": 0.0, "flue_flow_m3_s": None, "chemical": "NONE", "is_plume_source": 0},
+    "AT2605": {"lat": 10.0754, "lon": 76.2974, "release_height_m": 0.0, "flue_flow_m3_s": None, "chemical": "NONE", "is_plume_source": 0},
+}
+
+SEED_RECEPTORS = [
+    ("Main Gate (Security)", "gate", 10.0748, 76.3016, "Primary entry/exit checkpoint (placeholder GPS)"),
+    ("Central Control Room", "custom", 10.0769, 76.2994, "Operations & monitoring hub (placeholder GPS)"),
+    ("Assembly Point A (East)", "muster", 10.0771, 76.3028, "Designated muster point — East side"),
+    ("Assembly Point B (North)", "muster", 10.0802, 76.2991, "Designated muster point — North side"),
+    ("Udyogamandal Residential Zone", "residential", 10.0792, 76.3055, "Nearby residential receptor (approx.)"),
+    ("Eloor Road Corridor", "school", 10.0742, 76.2932, "Public corridor / receptor check (approx.)"),
+]
+
 
 @contextmanager
 def _get_state_conn():
@@ -180,6 +205,15 @@ def init_state_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS receptors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'custom',
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                notes TEXT DEFAULT ''
+            );
             """
         )
 
@@ -193,6 +227,12 @@ def init_state_db() -> None:
             ("pin", "TEXT"),
             ("session_name", "TEXT"),
             ("description", "TEXT"),
+            ("lat", "REAL"),
+            ("lon", "REAL"),
+            ("release_height_m", "REAL DEFAULT 10.0"),
+            ("flue_flow_m3_s", "REAL"),
+            ("chemical", "TEXT"),
+            ("is_plume_source", "INTEGER DEFAULT 0"),
         ]
         for col_name, col_def in migrations:
             if col_name not in existing_cols:
@@ -313,6 +353,29 @@ def init_state_db() -> None:
               AND tag IN (SELECT tag FROM tags WHERE is_hardware_live = 0)
             """
         )
+
+        # Backfill approximate FACT Udyogamandal map metadata where missing
+        for m_tag, m in TAG_MAP_DEFAULTS.items():
+            conn.execute(
+                """
+                UPDATE tags
+                SET lat = COALESCE(lat, ?),
+                    lon = COALESCE(lon, ?),
+                    release_height_m = CASE WHEN release_height_m IS NULL OR release_height_m = 10.0 THEN ? ELSE release_height_m END,
+                    flue_flow_m3_s = COALESCE(flue_flow_m3_s, ?),
+                    chemical = COALESCE(chemical, ?),
+                    is_plume_source = CASE WHEN chemical IS NULL THEN ? ELSE is_plume_source END
+                WHERE UPPER(tag) = ?
+                """,
+                (m["lat"], m["lon"], m["release_height_m"], m["flue_flow_m3_s"], m["chemical"], m["is_plume_source"], m_tag),
+            )
+
+        rec_count = conn.execute("SELECT COUNT(*) FROM receptors").fetchone()[0]
+        if rec_count == 0:
+            conn.executemany(
+                "INSERT INTO receptors (name, kind, lat, lon, notes) VALUES (?, ?, ?, ?, ?)",
+                SEED_RECEPTORS,
+            )
 
         if not conn.execute("SELECT 1 FROM kv_store WHERE key='config'").fetchone():
             conn.execute("INSERT INTO kv_store (key, value) VALUES ('config', ?)", (json.dumps(DEFAULT_CONFIG),))
@@ -782,6 +845,20 @@ def update_tag(tag_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
                 "UPDATE alarms SET state='Cleared' WHERE tag=? AND state IN ('Active','Unacknowledged')",
                 (new_tag,),
             )
+
+        # Optional geospatial / dispersion metadata updates
+        geo_updates = {}
+        for col in ("lat", "lon", "release_height_m", "flue_flow_m3_s"):
+            if col in payload:
+                geo_updates[col] = float(payload[col]) if payload[col] is not None and payload[col] != "" else None
+        if "chemical" in payload:
+            geo_updates["chemical"] = str(payload["chemical"]).strip() if payload["chemical"] else None
+        if "is_plume_source" in payload:
+            geo_updates["is_plume_source"] = 1 if payload["is_plume_source"] else 0
+        if geo_updates:
+            set_sql = ", ".join(f"{k}=?" for k in geo_updates)
+            conn.execute(f"UPDATE tags SET {set_sql} WHERE id=?", (*geo_updates.values(), tag_id))
+
         row = conn.execute("SELECT * FROM tags WHERE id=?", (tag_id,)).fetchone()
     return dict(row)
 
@@ -817,6 +894,18 @@ def get_alarms(hours: int = 720, severity: str = "All severity") -> list[dict[st
     return result
 
 
+def get_tag_by_id(tag_id: int) -> dict[str, Any] | None:
+    with _get_state_conn() as conn:
+        row = conn.execute("SELECT * FROM tags WHERE id=?", (tag_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_alarm_by_id(alarm_id: int) -> dict[str, Any] | None:
+    with _get_state_conn() as conn:
+        row = conn.execute("SELECT * FROM alarms WHERE id=?", (alarm_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def acknowledge_alarm(alarm_id: int) -> bool:
     with _get_state_conn() as conn:
         cur = conn.execute(
@@ -834,6 +923,18 @@ def acknowledge_all_alarms() -> int:
     return cur.rowcount
 
 
+def acknowledge_alarm_ids(alarm_ids: list[int]) -> int:
+    if not alarm_ids:
+        return 0
+    placeholders = ",".join("?" for _ in alarm_ids)
+    with _get_state_conn() as conn:
+        cur = conn.execute(
+            f"UPDATE alarms SET acknowledged=1, state='Acknowledged' WHERE id IN ({placeholders}) AND state IN ('Active', 'Unacknowledged')",
+            alarm_ids,
+        )
+    return cur.rowcount
+
+
 def get_kv(key: str, default: dict[str, Any]) -> dict[str, Any]:
     with _get_state_conn() as conn:
         row = conn.execute("SELECT value FROM kv_store WHERE key=?", (key,)).fetchone()
@@ -847,3 +948,31 @@ def set_kv(key: str, data: dict[str, Any]) -> dict[str, Any]:
             (key, json.dumps(data)),
         )
     return data
+
+
+def get_receptors() -> list[dict[str, Any]]:
+    with _get_state_conn() as conn:
+        rows = conn.execute("SELECT * FROM receptors ORDER BY id ASC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_receptor(payload: dict[str, Any]) -> dict[str, Any]:
+    with _get_state_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO receptors (name, kind, lat, lon, notes) VALUES (?, ?, ?, ?, ?)",
+            (
+                str(payload["name"]).strip(),
+                str(payload.get("kind") or "custom").strip().lower(),
+                float(payload["lat"]),
+                float(payload["lon"]),
+                str(payload.get("notes") or "").strip(),
+            ),
+        )
+        row = conn.execute("SELECT * FROM receptors WHERE id=?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def delete_receptor(receptor_id: int) -> bool:
+    with _get_state_conn() as conn:
+        cur = conn.execute("DELETE FROM receptors WHERE id=?", (receptor_id,))
+    return cur.rowcount > 0

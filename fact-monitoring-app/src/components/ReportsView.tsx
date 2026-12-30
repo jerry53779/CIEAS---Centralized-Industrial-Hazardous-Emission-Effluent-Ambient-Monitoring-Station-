@@ -143,11 +143,17 @@ function SensorTrendSvg({ sensor, period }: { sensor: ReportSensor; period: Repo
   );
 }
 
-export function ReportsView({ globalPlant }: { globalPlant?: string }) {
+export function ReportsView({
+  globalPlant,
+  lockedPlant,
+}: {
+  globalPlant?: string;
+  lockedPlant?: string | null;
+}) {
   const [period, setPeriod] = useState<ReportPeriod>("daily");
   const [targetDate, setTargetDate] = useState<string>(todayIstIso());
   const [shift, setShift] = useState<string>("All");
-  const [plant, setPlant] = useState<string>(globalPlant || "All facilities");
+  const [plant, setPlant] = useState<string>(lockedPlant || globalPlant || "All facilities");
   const [report, setReport] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -280,11 +286,12 @@ export function ReportsView({ globalPlant }: { globalPlant?: string }) {
 
             <select
               className="rpt-select"
-              value={plant}
+              value={lockedPlant || plant}
+              disabled={Boolean(lockedPlant)}
               onChange={(e) => setPlant(e.target.value)}
               aria-label="Select plant filter"
             >
-              {plantsList.map((pl) => (
+              {(lockedPlant ? [lockedPlant] : plantsList).map((pl) => (
                 <option key={pl} value={pl}>
                   {pl}
                 </option>
