@@ -386,6 +386,21 @@ def _normalize_sqlite_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def ensure_telemetry_indexes() -> bool:
+    """Safely attempt to create idempotent time-range index on Supabase telemetry_readings."""
+    if not SUPABASE_DB_URL:
+        return False
+    try:
+        with psycopg.connect(SUPABASE_DB_URL, connect_timeout=4, autocommit=True) as pg:
+            pg.execute(
+                "CREATE INDEX IF NOT EXISTS idx_telemetry_received_utc "
+                "ON public.telemetry_readings (received_at_utc DESC)"
+            )
+        return True
+    except Exception:
+        return False
+
+
 def fetch_telemetry_rows(limit: int = 100, offset: int = 0, hours: int | None = None) -> tuple[list[dict[str, Any]], int, str]:
     """Fetch telemetry rows from Supabase PostgreSQL, falling back to local SQLite if unreachable."""
     if SUPABASE_DB_URL:

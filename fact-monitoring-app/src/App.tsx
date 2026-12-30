@@ -6,6 +6,7 @@ import { ConfigurationView } from "@/components/ConfigurationView";
 import { HistorianView } from "@/components/HistorianView";
 import { Icon, type IconName } from "@/components/Icon";
 import { LiveTrendView } from "@/components/LiveTrendView";
+import { ReportsView } from "@/components/ReportsView";
 import { TagDetailView } from "@/components/TagDetailView";
 import { TagRegisterView } from "@/components/TagRegisterView";
 import { UserProfileView } from "@/components/UserProfileView";
@@ -22,6 +23,7 @@ const navItems: { label: string; icon: IconName }[] = [
   { label: "Live trends", icon: "trend" },
   { label: "Alarm center", icon: "bell" },
   { label: "Historian", icon: "database" },
+  { label: "Reports", icon: "file" },
 ];
 
 export default function App() {
@@ -121,8 +123,12 @@ export default function App() {
       window.location.href = "/api/alarms/export";
     } else if (activeNav === "Tag register" || activeNav === "Active tags") {
       window.location.href = "/api/tags/export";
-    } else if (activeNav === "Historian" || activeNav === "Overview") {
+    } else if (activeNav === "Historian") {
       window.location.href = "/api/historian/export";
+    } else if (activeNav === "Overview") {
+      setActiveNav("Reports");
+    } else if (activeNav === "Reports") {
+      window.print();
     } else if (activeNav === "Tag detail") {
       if (selectedDetailTag) setSelectedTagName(selectedDetailTag.tag);
       setActiveNav("Live trends");
@@ -149,6 +155,8 @@ export default function App() {
       ? "Alarm center"
       : activeNav === "Historian"
       ? "Process historian"
+      : activeNav === "Reports"
+      ? "Formal compliance reports"
       : activeNav === "Active tags"
       ? "Active tags"
       : activeNav === "Tag detail"
@@ -168,6 +176,8 @@ export default function App() {
       ? "Review, filter, and acknowledge process excursions across all operating areas."
       : activeNav === "Historian"
       ? "Inspect and export archived multi-channel telemetry stored in Supabase & local historian."
+      : activeNav === "Reports"
+      ? "Deterministic daily, weekly, and monthly environmental compliance reports with DOCX, PDF, and print export."
       : activeNav === "Active tags"
       ? "Review connectivity, latest readings, and data freshness for every configured instrument."
       : activeNav === "Tag detail" && selectedDetailTag
@@ -329,6 +339,8 @@ export default function App() {
                   ? "View historian"
                   : activeNav === "Historian"
                   ? "Export CSV"
+                  : activeNav === "Reports"
+                  ? "Print report"
                   : activeNav === "Active tags"
                   ? "Export tag status"
                   : activeNav === "Tag detail"
@@ -339,7 +351,7 @@ export default function App() {
                   ? "System active"
                   : activeNav === "User profile"
                   ? "Operator verified"
-                  : "Export shift telemetry"}
+                  : "Generate shift report"}
               </button>
             </div>
           </section>
@@ -354,6 +366,8 @@ export default function App() {
             <AlarmCenterView onAlarmChanged={loadDashboard} />
           ) : activeNav === "Historian" ? (
             <HistorianView liveTags={allTags.filter((t) => t.isHardwareLive)} />
+          ) : activeNav === "Reports" ? (
+            <ReportsView globalPlant={plant} />
           ) : activeNav === "Active tags" ? (
             <ActiveTagsView
               tags={allTags}

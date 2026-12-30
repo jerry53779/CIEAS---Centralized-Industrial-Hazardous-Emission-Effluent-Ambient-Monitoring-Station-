@@ -43,6 +43,7 @@ A full-stack industrial SCADA & environmental telemetry platform (**FACT–UC Ce
   - **Alarm Center**: Severity & time-window filtering, persistent alarm acknowledgements, and CSV log export.
   - **Historian**: Paginated archive of multi-channel `raw`, `ma`, and engineering `value` snapshots with CSV export.
   - **Tag Register & Instrument Detail**: Searchable 66-tag Modbus register index (`UNO R4` live tags highlighted), custom tag creation, and register CSV export.
+  - **Formal Compliance Reports**: Deterministic **Daily / Weekly / Monthly** report engine (`fact-monitoring-app/backend/reports.py`) with exact SQL/Python aggregations, in-browser preview, Shift A/B/C and day-by-day breakdowns, headless `matplotlib` charts, **`.docx`**, **`.pdf`**, print layout, and local archive. See [fact-monitoring-app/README.md](fact-monitoring-app/README.md) for full details.
   - **Configuration & Operator Profile**: Persistent **Sensors & Limits** editor (edit tag code, parameter, plant/area, unit, High/High-High limits, Modbus register, calibration, and live MQTT channel mapping, or add/delete sensors), plus station, MQTT topic, historian, escalation recipients, and operator profile settings.
 
 ---
@@ -82,9 +83,10 @@ All remaining 62 tags in the plant register remain in an `Offline` (`No signal`)
     ├── backend/
     │   ├── __init__.py
     │   ├── config.py                    # .env loader and runtime configuration
-    │   ├── db.py                        # Supabase + SQLite telemetry & app state
+    │   ├── db.py                        # Supabase + SQLite telemetry, app state & index helper
     │   ├── main.py                      # FastAPI routes & static SPA serving
-    │   └── mqtt_ingestor.py             # Optional embedded MQTT->Supabase worker
+    │   ├── mqtt_ingestor.py             # Optional embedded MQTT->Supabase worker
+    │   └── reports.py                   # Deterministic Daily/Weekly/Monthly report engine (DOCX/PDF)
     └── src/
         ├── App.tsx
         ├── api.ts
@@ -98,6 +100,7 @@ All remaining 62 tags in the plant register remain in an `Offline` (`No signal`)
             ├── HistorianView.tsx
             ├── Icon.tsx
             ├── LiveTrendView.tsx
+            ├── ReportsView.tsx
             ├── TagDetailView.tsx
             ├── TagRegisterView.tsx
             └── UserProfileView.tsx
@@ -220,6 +223,10 @@ Open **`http://localhost:5173`**.
 | `GET` | `/api/tags/export` | Download tag register as CSV |
 | `GET` / `PUT` | `/api/config` | Read or save system configuration |
 | `GET` / `PUT` | `/api/profile` | Read or save operator profile |
+| `GET` | `/api/reports/preview` | Deterministic Daily/Weekly/Monthly report JSON preview |
+| `GET` | `/api/reports/export` | Download formal report as `.docx` or `.pdf` |
+| `GET` / `POST` | `/api/reports/archive` | List or save archived reports in `fact-monitoring-app/reports/` |
+| `GET` | `/api/reports/archive/{filename}` | Download a saved archived report |
 
 ---
 

@@ -1,7 +1,10 @@
 import type {
   AlarmRecord,
+  ArchivedReport,
   DashboardPayload,
   HistorianRow,
+  ReportData,
+  ReportPeriod,
   SystemConfig,
   TagRecord,
   TagTrendResponse,
@@ -94,4 +97,40 @@ export const api = {
   getProfile: () => request<UserProfile>("/api/profile"),
   saveProfile: (payload: UserProfile) =>
     request<UserProfile>("/api/profile", { method: "PUT", body: JSON.stringify(payload) }),
+  getReportPreview: (params: { period: ReportPeriod; date: string; plant: string; shift: string }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      date: params.date,
+      plant: params.plant,
+      shift: params.shift,
+    });
+    return request<ReportData>(`/api/reports/preview?${qs.toString()}`);
+  },
+  getReportExportUrl: (params: {
+    period: ReportPeriod;
+    date: string;
+    plant: string;
+    shift: string;
+    format: "docx" | "pdf";
+  }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      date: params.date,
+      plant: params.plant,
+      shift: params.shift,
+      format: params.format,
+    });
+    return `/api/reports/export?${qs.toString()}`;
+  },
+  getReportArchive: () => request<{ files: ArchivedReport[] }>("/api/reports/archive"),
+  archiveReport: (payload: {
+    period: ReportPeriod;
+    date: string;
+    plant: string;
+    shift: string;
+    format: "docx" | "pdf";
+  }) => request<{ ok: boolean; file: ArchivedReport }>("/api/reports/archive", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
 };

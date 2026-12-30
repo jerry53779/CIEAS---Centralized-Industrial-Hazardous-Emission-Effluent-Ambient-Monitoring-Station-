@@ -29,6 +29,15 @@ from backend.db import (
     update_tag,
 )
 from backend.mqtt_ingestor import MqttTelemetryIngestor
+from backend.reports import (
+    ReportPeriod,
+    build_report_data,
+    list_archived_reports,
+    render_docx,
+    render_pdf,
+    resolve_archive_file,
+    save_report_to_archive,
+)
 
 ingestor = MqttTelemetryIngestor(ingest_telemetry=ENABLE_MQTT_INGESTOR, verbose=False)
 
@@ -497,6 +506,90 @@ def save_profile(payload: dict[str, Any]):
     return set_kv("profile", payload)
 
 
+class ArchiveReportPayload(BaseModel):
+    period: ReportPeriod = "daily"
+    date: str = ""
+    plant: str = "All facilities"
+    shift: str = "All"
+    format: str = Field(default="pdf", pattern="^(docx|pdf)$")
+
+
+@app.get("/api/reports/preview")
+def preview_report(
+    period: ReportPeriod = Query("daily"),
+    date: str = Query(""),
+    plant: str = Query("All facilities"),
+    shift: str = Query("All"),
+):
+    try:
+        return build_report_data(period=period, target_date=date, plant=plant, shift=shift)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/reports/export")
+def export_report(
+    period: ReportPeriod = Query("daily"),
+    date: str = Query(""),
+    plant: str = Query("All facilities"),
+    shift: str = Query("All"),
+    format: str = Query("pdf", pattern="^(docx|pdf)$"),
+):
+    try:
+        data = build_report_data(period=period, target_date=date, plant=plant, shift=shift)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    stem = data["meta"]["fileStem"]
+    if format == "docx":
+        content = render_docx(data)
+        media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        filename = f"{stem}.docx"
+    else:
+        content = render_pdf(data)
+        media_type = "application/pdf"
+        filename = f"{stem}.pdf"
+
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/reports/archive")
+def get_report_archive():
+    return {"files": list_archived_reports()}
+
+
+@app.post("/api/reports/archive")
+def archive_report(payload: ArchiveReportPayload):
+    try:
+        entry = save_report_to_archive(
+            period=payload.period,
+            target_date=payload.date,
+            plant=payload.plant,
+            shift=payload.shift,
+            fmt="docx" if payload.format == "docx" else "pdf",
+        )
+        return {"ok": True, "file": entry}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/reports/archive/{filename}")
+def download_archived_report(filename: str):
+    path = resolve_archive_file(filename)
+    if not path:
+        raise HTTPException(status_code=404, detail="Archived report not found")
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        if path.suffix.lower() == ".docx"
+        else "application/pdf"
+    )
+    return FileResponse(str(path), media_type=media_type, filename=path.name)
+
+
 if DIST_DIR.exists():
     assets_dir = DIST_DIR / "assets"
     if assets_dir.exists():
@@ -504,6 +597,8 @@ if DIST_DIR.exists():
 
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
         candidate = DIST_DIR / full_path
         if full_path and candidate.exists() and candidate.is_file():
             return FileResponse(str(candidate))

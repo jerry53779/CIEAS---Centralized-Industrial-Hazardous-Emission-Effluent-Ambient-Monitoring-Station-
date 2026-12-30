@@ -162,3 +162,219 @@ export interface UserProfile {
   language: string;
   timezone: string;
 }
+
+export type ReportPeriod = "daily" | "weekly" | "monthly";
+
+export interface ReportBucket {
+  label: string;
+  key: string;
+  weekday?: string;
+  sampleCount: number;
+  min: number | null;
+  avg: number | null;
+  max: number | null;
+  breaches: number;
+  faults?: number;
+  pctWithinLimits?: number | null;
+}
+
+export interface ReportShiftStat {
+  shift: string;
+  label: string;
+  window: string;
+  sampleCount: number;
+  expectedSamples: number;
+  availabilityPct: number;
+  min: number | null;
+  avg: number | null;
+  max: number | null;
+  breaches: number;
+  faults: number;
+  pctWithinLimits: number | null;
+}
+
+export interface ReportSensor {
+  id: number;
+  tag: string;
+  param: string;
+  plant: string;
+  area: string;
+  unit: string;
+  board: number;
+  pin: string;
+  register: number;
+  lrv: number | null;
+  urv: number | null;
+  limitLow: number | null;
+  limitHigh: number;
+  limitHighHigh: number;
+  calibration: string;
+  isHardwareLive: boolean;
+  channelKey: string;
+  sampleCount: number;
+  expectedSamples: number;
+  min: number | null;
+  minAt: string | null;
+  max: number | null;
+  maxAt: string | null;
+  avg: number | null;
+  stddev: number | null;
+  latestValue: number | null;
+  latestMa: number | null;
+  latestAt: string | null;
+  faultCount: number;
+  dataAvailabilityPct: number;
+  highBreachCount: number;
+  highHighBreachCount: number;
+  lowBreachCount: number;
+  totalBreachCount: number;
+  pctWithinLimits: number | null;
+  status: "Compliant" | "Transient Excursion" | "Non-Compliant" | "No Data" | string;
+  buckets: ReportBucket[];
+  shifts: ReportShiftStat[];
+}
+
+export interface ReportBreakdownRow {
+  key: string;
+  label: string;
+  window?: string;
+  weekday?: string;
+  sampleCount: number;
+  avgAvailabilityPct?: number;
+  breaches: number;
+  faults: number;
+  compliancePct: number | null;
+  sensors: {
+    tag: string;
+    unit: string;
+    sampleCount: number;
+    min: number | null;
+    avg: number | null;
+    max: number | null;
+    breaches: number;
+  }[];
+}
+
+export interface ReportPlantRollup {
+  plant: string;
+  totalTags: number;
+  liveTags: number;
+  offlineTags: number;
+  sampleCount: number;
+  breaches: number;
+  faults: number;
+  compliancePct: number | null;
+  avgAvailabilityPct: number;
+  status: string;
+}
+
+export interface ReportAlarmItem {
+  id: number;
+  level: string;
+  state: string;
+  createdAt: string;
+  tag: string;
+  message: string;
+  area: string;
+  value: string;
+  duration: string;
+  acknowledged: boolean;
+}
+
+export interface ReportData {
+  meta: {
+    docRef: string;
+    fileStem: string;
+    title: string;
+    period: ReportPeriod;
+    targetDate: string;
+    shift: string;
+    shiftLabel: string;
+    periodDisplay: string;
+    startLocal: string;
+    endLocal: string;
+    firstDataAt: string | null;
+    lastDataAt: string | null;
+    plant: string;
+    availablePlants: string[];
+    stationName: string;
+    siteCode: string;
+    timezone: string;
+    scanIntervalSeconds: number;
+    expectedSamplesPerChannel: number;
+    operatorName: string;
+    operatorRole: string;
+    operatorShift: string;
+    operatorEmployeeId: string;
+    generatedAt: string;
+    dataSource: string;
+    fallbackNote: string | null;
+  };
+  kpis: {
+    totalSamples: number;
+    windowRows: number;
+    activeChannels: number;
+    reportingChannels: number;
+    overallCompliancePct: number | null;
+    avgAvailabilityPct: number;
+    totalBreaches: number;
+    totalFaults: number;
+    totalAlarms: number;
+    activeAlarms: number;
+    unacknowledgedAlarms: number;
+    compliantCount: number;
+    excursionCount: number;
+    nonCompliantCount: number;
+    noDataCount: number;
+    dataSource: string;
+  };
+  observations: {
+    executiveSummary: string;
+    boardAvailability: string[];
+    channelNotes: string[];
+    attentionItems: string[];
+  };
+  sensors: ReportSensor[];
+  periodBreakdown: ReportBreakdownRow[];
+  plantRollup: ReportPlantRollup[];
+  alarms: {
+    total: number;
+    critical: number;
+    high: number;
+    advisory: number;
+    active: number;
+    unacknowledged: number;
+    acknowledged: number;
+    cleared: number;
+    items: ReportAlarmItem[];
+  };
+  registerSummary: {
+    totalTags: number;
+    liveCount: number;
+    offlineCount: number;
+    calibrationValidCount: number;
+    calibrationDueCount: number;
+    calibrationDueTags: string[];
+    instruments: {
+      tag: string;
+      param: string;
+      plant: string;
+      area: string;
+      unit: string;
+      board: number;
+      pin: string;
+      register: number;
+      limitHigh: number;
+      limitHighHigh: number;
+      calibration: string;
+      status: string;
+    }[];
+  };
+}
+
+export interface ArchivedReport {
+  filename: string;
+  format: string;
+  sizeBytes: number;
+  createdAt: string;
+}

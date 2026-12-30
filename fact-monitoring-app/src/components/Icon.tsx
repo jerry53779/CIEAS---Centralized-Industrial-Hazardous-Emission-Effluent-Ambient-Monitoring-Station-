@@ -13,6 +13,7 @@ export type IconName =
   | "clock"
   | "activity"
   | "layers"
+  | "file"
   | "more";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -76,6 +77,14 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
         <path d="m12 2 9 5-9 5-9-5 9-5Z" />
         <path d="m3 12 9 5 9-5" />
         <path d="m3 17 9 5 9-5" />
+      </>
+    ),
+    file: (
+      <>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6" />
+        <path d="M8 13h8" />
+        <path d="M8 17h6" />
       </>
     ),
     more: (
